@@ -23,7 +23,22 @@ The repo pins Node via mise. If `mise` isn't activated in your shell
 | `npm run dev` | Same, for Chrome |
 | `npm run build:firefox` | Production build → `.output/firefox-mv2/` |
 | `npm run compile` | `tsc --noEmit` type-check |
+| `npm run test` | Vitest unit/integration (watch) |
+| `npm run test:run` | Vitest once (CI) |
+| `npm run test:e2e` | Build chrome-mv3 + Playwright E2E |
 | `npm run zip:firefox` | Package for distribution |
+
+## Testing
+
+- **Unit/integration** (`test/`, Vitest + `WxtVitest`): runs `lib/` against an
+  in-memory `browser.storage` mock — Temporal math and the daily-rollover/storage
+  logic.
+- **E2E** (`e2e/`, Playwright): loads the built **chrome-mv3** extension into a
+  headed Chromium, route-mocks `youtube.com` with a canvas-driven `<video>`, and
+  asserts the real content script hard-blocks (overlay + paused video), stays out
+  of the way under budget, and blocks after tracked watch time crosses the limit.
+  Chromium is used because Playwright only supports extensions there; the content
+  script is identical across browsers.
 
 ## Architecture
 
