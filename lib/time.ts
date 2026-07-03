@@ -21,6 +21,16 @@ export function formatDuration(totalSeconds: number): string {
   return `${d.seconds}s`;
 }
 
+/** Current UTC instant as an ISO string. Instants are UTC (`…Z`), so they compare lexicographically. */
+export function nowInstant(): string {
+  return Temporal.Now.instant().toString();
+}
+
+/** An ISO instant `hours` after the given instant. Used for approval expiry. */
+export function plusHours(instant: string, hours: number): string {
+  return Temporal.Instant.from(instant).add({ hours }).toString();
+}
+
 /** Seconds remaining until local midnight — useful for "resets in …" messaging. */
 export function secondsUntilMidnight(): number {
   const now = Temporal.Now.plainDateTimeISO();

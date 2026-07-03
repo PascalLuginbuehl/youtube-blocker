@@ -7,5 +7,7 @@ export default defineConfig({
   plugins: [WxtVitest()],
   test: {
     environment: 'happy-dom',
+    // e2e/ runs under Playwright (npm run test:e2e), not Vitest.
+    exclude: ['**/node_modules/**', '**/.output/**', 'e2e/**'],
   },
 });

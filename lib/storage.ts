@@ -1,12 +1,5 @@
 import { storage } from '#imports';
-import { todayKey } from '@/lib/time';
-
-export interface Settings {
-  /** Daily watch budget in minutes. */
-  dailyLimitMinutes: number;
-  /** Hard block (overlay + pause) once the budget is exceeded. */
-  hardBlock: boolean;
-}
+import { todayKey, nowInstant, plusHours } from '@/lib/time';
 
 export interface Usage {
   /** PlainDate ISO key this counter belongs to. */
@@ -15,18 +8,51 @@ export interface Usage {
   seconds: number;
 }
 
-export const DEFAULT_SETTINGS: Settings = {
-  dailyLimitMinutes: 30,
-  hardBlock: true,
-};
+/** One saved video in the private PurposeTube queue. */
+export interface QueueEntry {
+  videoId: string;
+  title: string;
+  channelName: string;
+  thumbnailUrl?: string;
+  durationText?: string;
+  url: string;
+  /** ISO instant when it was saved. */
+  savedAt: string;
+}
 
-export const settingsItem = storage.defineItem<Settings>('local:settings', {
-  fallback: DEFAULT_SETTINGS,
-  version: 1,
-});
+/** A video the user deliberately approved. Valid for 24h from {@link Approval.approvedAt}. */
+export interface Approval {
+  videoId: string;
+  approvedAt: string;
+  approvedUntil: string;
+  intent: string;
+  completed: boolean;
+  /** Last known playback position in seconds (for resume awareness). */
+  lastPosition: number;
+  lastSeenAt: string;
+}
+
+/** Daily playback budget in minutes. Caps *new* approvals, never the current video. */
+export const DAILY_LIMIT_MINUTES = 30;
+
+/** Hard cap on queue size — full queue rejects new saves until the user removes something. */
+export const MAX_QUEUE_SIZE = 30;
+
+/** Hours an approval stays valid. */
+export const APPROVAL_TTL_HOURS = 24;
 
 export const usageItem = storage.defineItem<Usage>('local:usage', {
   fallback: { date: todayKey(), seconds: 0 },
+  version: 1,
+});
+
+export const queueItem = storage.defineItem<QueueEntry[]>('local:queue', {
+  fallback: [],
+  version: 1,
+});
+
+export const approvalsItem = storage.defineItem<Record<string, Approval>>('local:approvals', {
+  fallback: {},
   version: 1,
 });
 
@@ -48,4 +74,95 @@ export async function addUsageSeconds(delta: number): Promise<number> {
   const next = { date: today.date, seconds: today.seconds + Math.max(0, delta) };
   await usageItem.setValue(next);
   return next.seconds;
+}
+
+/** Seconds of budget left today (clamped at 0). */
+export async function getRemainingSeconds(): Promise<number> {
+  const usage = await getTodayUsage();
+  return Math.max(0, DAILY_LIMIT_MINUTES * 60 - usage.seconds);
+}
+
+// ── Queue ────────────────────────────────────────────────────────────────────
+
+export type AddToQueueResult = 'added' | 'duplicate' | 'full';
+
+/** Add a video to the queue. No-op success if already queued; rejects when full. */
+export async function addToQueue(entry: QueueEntry): Promise<AddToQueueResult> {
+  const queue = await queueItem.getValue();
+  if (queue.some((e) => e.videoId === entry.videoId)) return 'duplicate';
+  if (queue.length >= MAX_QUEUE_SIZE) return 'full';
+  await queueItem.setValue([...queue, entry]);
+  return 'added';
+}
+
+export async function removeFromQueue(videoId: string): Promise<void> {
+  const queue = await queueItem.getValue();
+  await queueItem.setValue(queue.filter((e) => e.videoId !== videoId));
+}
+
+export async function clearQueue(): Promise<void> {
+  await queueItem.setValue([]);
+}
+
+// ── Approvals ──────────────────────────────────────────────────────────────────
+
+/** True when there's a non-expired approval for this video. Prunes expired records lazily. */
+export async function isApproved(videoId: string): Promise<boolean> {
+  return (await getApproval(videoId)) !== null;
+}
+
+/** Get a *valid* approval, or null if absent/expired. Prunes expired records lazily. */
+export async function getApproval(videoId: string): Promise<Approval | null> {
+  const all = await pruneExpired();
+  return all[videoId] ?? null;
+}
+
+/** Approve a video for the next {@link APPROVAL_TTL_HOURS} hours. */
+export async function approveVideo(videoId: string, intent: string): Promise<Approval> {
+  const all = await approvalsItem.getValue();
+  const approvedAt = nowInstant();
+  const approval: Approval = {
+    videoId,
+    approvedAt,
+    approvedUntil: plusHours(approvedAt, APPROVAL_TTL_HOURS),
+    intent,
+    completed: false,
+    lastPosition: 0,
+    lastSeenAt: approvedAt,
+  };
+  await approvalsItem.setValue({ ...all, [videoId]: approval });
+  return approval;
+}
+
+/** Update playback position / last-seen for an existing approval (no-op if absent). */
+export async function touchApproval(videoId: string, position: number): Promise<void> {
+  const all = await approvalsItem.getValue();
+  const existing = all[videoId];
+  if (!existing) return;
+  await approvalsItem.setValue({
+    ...all,
+    [videoId]: { ...existing, lastPosition: position, lastSeenAt: nowInstant() },
+  });
+}
+
+/** Mark an approved video as completed (no-op if absent). */
+export async function markCompleted(videoId: string): Promise<void> {
+  const all = await approvalsItem.getValue();
+  const existing = all[videoId];
+  if (!existing) return;
+  await approvalsItem.setValue({ ...all, [videoId]: { ...existing, completed: true } });
+}
+
+/** Drop expired approvals and persist if anything changed. Returns the live map. */
+async function pruneExpired(): Promise<Record<string, Approval>> {
+  const all = await approvalsItem.getValue();
+  const now = nowInstant();
+  const live: Record<string, Approval> = {};
+  let changed = false;
+  for (const [id, a] of Object.entries(all)) {
+    if (a.approvedUntil > now) live[id] = a;
+    else changed = true;
+  }
+  if (changed) await approvalsItem.setValue(live);
+  return live;
 }

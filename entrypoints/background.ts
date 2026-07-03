@@ -6,10 +6,10 @@ import { getTodayUsage } from '@/lib/storage';
  * isn't open at midnight, using a periodic alarm (survives MV3 idle).
  */
 export default defineBackground(() => {
-  browser.runtime.onInstalled.addListener(() => {
-    // Re-evaluate (and reset if needed) roughly every 5 minutes.
-    browser.alarms.create('daily-rollover', { periodInMinutes: 5 });
-  });
+  // Created on every background startup, not in onInstalled: alarms don't
+  // survive a browser restart and onInstalled doesn't fire on startup.
+  // Re-evaluates (and resets if needed) roughly every 5 minutes.
+  browser.alarms.create('daily-rollover', { periodInMinutes: 5 });
 
   browser.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name === 'daily-rollover') {
