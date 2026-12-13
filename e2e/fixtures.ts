@@ -43,12 +43,7 @@ export const test = base.extend<{
 
 export const expect = test.expect;
 
-/** Local calendar-day key matching lib/time.ts `todayKey()`. */
-export function todayKey(): string {
-  const d = new Date();
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
+export { todayKey } from '../lib/time';
 
 export const FAKE_TITLE = 'How Rivers Shape Valleys';
 export const FAKE_CHANNEL = 'Field Geology';
