@@ -5,13 +5,16 @@ import tailwindcss from '@tailwindcss/vite';
 export default defineConfig({
   modules: ['@wxt-dev/module-react'],
   manifest: {
-    name: 'YouTube Blocker',
-    description: 'Manage and hard-limit your time on YouTube',
+    name: 'PurposeTube',
+    description: 'Intent-gated YouTube companion: daily budget, private queue, no Shorts or algorithmic feeds',
     permissions: ['storage', 'alarms', 'tabs'],
     // Host permission so the content script can run + we can redirect on block.
     host_permissions: ['*://*.youtube.com/*'],
     browser_specific_settings: {
-      gecko: { id: 'youtube-blocker@pascal.luginbuehl' },
+      gecko: {
+        id: 'youtube-blocker@pascal.luginbuehl',
+        data_collection_permissions: { required: ['none'] },
+      },
     },
   },
   vite: () => ({

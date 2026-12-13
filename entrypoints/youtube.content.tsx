@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { IntentOverlay } from '@/components/IntentOverlay';
 import { EndPanel } from '@/components/EndPanel';
 import { SaveToQueueButton } from '@/components/SaveToQueueButton';
+import { ShortsBlockedOverlay } from '@/components/ShortsBlockedOverlay';
 import {
   addUsageSeconds,
   getRemainingSeconds,
@@ -15,26 +16,32 @@ import {
 } from '@/lib/storage';
 import { parseVideoId, isWatchPage, isQueueOpen, thumbnailFor, type VideoMeta } from '@/lib/youtube';
 import { nowInstant } from '@/lib/time';
+import { installDistractionStyles, isShortsPage } from '@/lib/distractions';
+import { sendRuntimeMessage } from '@/lib/messages';
 import '@/assets/tailwind.css';
 
 const FLUSH_EVERY_SECONDS = 5;
 const STANDARD_COOLDOWN = 15;
 const QUEUE_COOLDOWN = 3;
+const QUEUE_FULL_NOTICE = 'Queue is full (30). Remove something in the popup first.';
+
+type GateUi = {
+  kind: 'gate';
+  meta: VideoMeta;
+  remainingSeconds: number;
+  cooldownSeconds: number;
+  budgetExhausted: boolean;
+  notice?: string;
+  onStart: (intent: string) => void;
+  onSaveToQueue: () => void;
+};
 
 /** What the shadow-root React app is currently showing. */
 type UiState =
   | { kind: 'none' }
   | { kind: 'watch'; onSave: () => Promise<AddToQueueResult> }
-  | {
-      kind: 'gate';
-      meta: VideoMeta;
-      remainingSeconds: number;
-      cooldownSeconds: number;
-      budgetExhausted: boolean;
-      notice?: string;
-      onStart: (intent: string) => void;
-      onSaveToQueue: () => void;
-    }
+  | GateUi
+  | { kind: 'shorts'; onGoBack: () => void; onOpenQueue: () => void; onLeave: () => void }
   | { kind: 'end'; onReplay: () => void; onBackToQueue: () => void; onLeave: () => void; onDismiss: () => void };
 
 // Bridge: the imperative orchestrator pushes UI state into the mounted React app.
@@ -73,6 +80,9 @@ function GateApp() {
       />
     );
   }
+  if (s.kind === 'shorts') {
+    return <ShortsBlockedOverlay onGoBack={s.onGoBack} onOpenQueue={s.onOpenQueue} onLeave={s.onLeave} />;
+  }
   if (s.kind === 'end') {
     return (
       <EndPanel
@@ -90,6 +100,8 @@ export default defineContentScript({
   matches: ['*://*.youtube.com/*'],
   cssInjectionMode: 'ui',
   async main(ctx) {
+    installDistractionStyles();
+
     const getVideo = () => document.querySelector<HTMLVideoElement>('video');
     const getPlayer = () => document.querySelector('#movie_player, .html5-video-player');
 
@@ -99,10 +111,14 @@ export default defineContentScript({
       return !!p && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting'));
     };
 
-    /** The gate (modal) is up — we keep the video paused behind it. */
+    const pauseAllVideos = () => document.querySelectorAll('video').forEach((v) => v.pause());
+
+    /** A blocking overlay (gate or Shorts block) is up — we keep every video paused behind it. */
     let gateActive = false;
-    /** Video id we've already resolved (gate shown or approved) so we don't re-gate on seek/refresh. */
+    /** Approved video currently playing, so seek/refresh/duplicate navigations don't re-gate it. */
     let resolvedFor: string | null = null;
+    /** Video the gate is currently shown for. */
+    let gatedFor: string | null = null;
     /** Have we already shown the end panel for the current play-through? */
     let endShownFor: string | null = null;
 
@@ -142,12 +158,16 @@ export default defineContentScript({
       };
     }
 
+    const sameMeta = (a: VideoMeta, b: VideoMeta) =>
+      a.title === b.title && a.channelName === b.channelName && a.durationText === b.durationText;
+
     // ── Navigation away helpers ────────────────────────────────────────────────
     const goBackOrHome = () => {
       if (history.length > 1) history.back();
       else location.assign('https://www.youtube.com');
     };
-    const leaveYouTube = () => location.assign('about:blank');
+    const openQueue = () => void sendRuntimeMessage({ type: 'open-queue' });
+    const leaveYouTube = () => void sendRuntimeMessage({ type: 'leave-youtube' });
 
     function disableAutoplay() {
       const toggle = document.querySelector<HTMLElement>(
@@ -184,75 +204,107 @@ export default defineContentScript({
           endShownFor = null;
           showWatchUi(videoId);
         },
-        onBackToQueue: goBackOrHome,
+        onBackToQueue: openQueue,
         onLeave: leaveYouTube,
         onDismiss: () => showWatchUi(videoId),
       });
     }
 
     // ── The gate decision ───────────────────────────────────────────────────────
+    function patchGate(videoId: string, patch: Partial<Omit<GateUi, 'kind'>>) {
+      if (uiState.kind === 'gate' && uiState.meta.videoId === videoId) setUi({ ...uiState, ...patch });
+    }
+
+    /** YouTube hydrates title/channel/duration after navigation, so the gate re-reads them. */
+    function refreshGateMeta(videoId: string) {
+      if (uiState.kind !== 'gate') return;
+      const meta = scrapeMeta(videoId);
+      if (!sameMeta(meta, uiState.meta)) patchGate(videoId, { meta });
+    }
+
     async function showGate(videoId: string, fromQueue: boolean) {
+      resolvedFor = null;
+      endShownFor = null;
+      gatedFor = videoId;
       gateActive = true;
-      getVideo()?.pause();
+      pauseAllVideos();
       const remainingSeconds = await getRemainingSeconds();
       // The user may have navigated away while we awaited — don't gate the wrong page.
       if (parseVideoId(location.href) !== videoId) return;
-      const meta = scrapeMeta(videoId);
 
-      const buildGate = (notice?: string): UiState => ({
+      setUi({
         kind: 'gate',
-        meta,
+        meta: scrapeMeta(videoId),
         remainingSeconds,
         cooldownSeconds: fromQueue ? QUEUE_COOLDOWN : STANDARD_COOLDOWN,
         budgetExhausted: remainingSeconds <= 0,
-        notice,
         onStart: async (intent) => {
           await approveVideo(videoId, intent);
           gateActive = false;
+          gatedFor = null;
           resolvedFor = videoId;
           showWatchUi(videoId);
           void getVideo()?.play();
         },
         onSaveToQueue: async () => {
-          const result = await addToQueue({ ...meta, savedAt: nowInstant() });
+          const result = await addToQueue({ ...scrapeMeta(videoId), savedAt: nowInstant() });
           if (result === 'full') {
-            setUi(buildGate('Queue is full (30). Remove something in the popup first.'));
+            patchGate(videoId, { notice: QUEUE_FULL_NOTICE });
             return;
           }
           gateActive = false;
+          gatedFor = null;
+          setUi({ kind: 'none' });
           goBackOrHome();
         },
       });
+    }
 
-      setUi(buildGate());
+    function showShortsBlock() {
+      resolvedFor = null;
+      gatedFor = null;
+      endShownFor = null;
+      gateActive = true;
+      pauseAllVideos();
+      setUi({ kind: 'shorts', onGoBack: goBackOrHome, onOpenQueue: openQueue, onLeave: leaveYouTube });
     }
 
     // ── Route on load + every SPA navigation ────────────────────────────────────
     async function route() {
       const href = location.href;
-      const videoId = isWatchPage(href) ? parseVideoId(href) : null;
+      if (isShortsPage(href)) {
+        showShortsBlock();
+        return;
+      }
 
+      const videoId = isWatchPage(href) ? parseVideoId(href) : null;
       if (!videoId) {
-        // Left the watch page entirely.
         gateActive = false;
         resolvedFor = null;
+        gatedFor = null;
         endShownFor = null;
         if (uiState.kind !== 'none') setUi({ kind: 'none' });
         return;
       }
 
-      // Same video we've already resolved → don't re-gate (seek/replay/refresh/return).
       if (resolvedFor === videoId) return;
+      if (gatedFor === videoId && gateActive) {
+        refreshGateMeta(videoId);
+        return;
+      }
 
       const approval = await getApproval(videoId);
       // The user may have navigated again while we awaited — a newer route() owns the UI.
       if (parseVideoId(location.href) !== videoId) return;
       if (approval) {
         // Previously approved within 24h: get out of the way (just the save button).
+        const pausedByUs = gateActive;
         resolvedFor = videoId;
+        gatedFor = null;
         gateActive = false;
         endShownFor = null;
         showWatchUi(videoId);
+        if (pausedByUs) void getVideo()?.play();
         return;
       }
 
@@ -281,8 +333,8 @@ export default defineContentScript({
 
     // While the gate is up, kill playback instantly (keyboard shortcuts like
     // space/k reach the player behind the overlay; the 1s loop is too slow).
-    document.addEventListener('play', (e) => {
-      if (gateActive && e.target instanceof HTMLVideoElement) e.target.pause();
+    document.addEventListener('play', () => {
+      if (gateActive) pauseAllVideos();
     }, true);
 
     // ── Budget tracking loop ─────────────────────────────────────────────────────
@@ -296,9 +348,11 @@ export default defineContentScript({
 
     ctx.setInterval(() => {
       if (gateActive) {
-        getVideo()?.pause();
+        pauseAllVideos();
+        if (gatedFor) refreshGateMeta(gatedFor);
         return;
       }
+      if (resolvedFor === null) return;
       const v = getVideo();
       const watching = !!v && !v.paused && !v.ended && document.visibilityState === 'visible' && !inAd();
       if (!watching) return;
@@ -306,7 +360,7 @@ export default defineContentScript({
       pending += 1;
       if (pending >= FLUSH_EVERY_SECONDS) {
         // Piggyback the approval's position update on the flush cadence.
-        if (resolvedFor) void touchApproval(resolvedFor, Math.round(v.currentTime));
+        void touchApproval(resolvedFor, Math.round(v.currentTime));
         flushPending();
       }
     }, 1000);

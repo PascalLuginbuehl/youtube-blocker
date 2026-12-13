@@ -19,7 +19,7 @@ overlay, no second cooldown — for 24 hours.
 ## Out of scope (v1)
 
 Not implemented: account login/sync, AI categorization, channel allowlists,
-schedule-based rules, Shorts blocking, recommendation hiding, YouTube API,
+schedule-based rules, a configurable daily limit, YouTube API,
 browser-history analysis, complex statistics, automatic queue cleanup,
 cross-browser support beyond Firefox. We also **never touch YouTube's native
 Watch Later list.**
@@ -29,17 +29,15 @@ Watch Later list.**
 ## Data model
 
 All state lives in `lib/storage.ts` (single source of truth; popup, content
-script, and background all read/write here via WXT storage items). Three new
+script, and background all read/write here via WXT storage items). Two new
 typed items join the existing `usageItem`.
 
-### `settingsItem` (extend existing)
+### Daily limit (fixed)
 
-```ts
-interface Settings {
-  dailyLimitMinutes: number; // default 30
-  // hardBlock is dropped — enforcement is now the gate, not a hard pause.
-}
-```
+The budget is the hardcoded constant `DAILY_LIMIT_MINUTES = 30` in
+`lib/storage.ts`. There is no `settingsItem` in v1: the limit is not
+user-configurable, and the old `hardBlock` setting is gone (enforcement is the
+gate, not a hard pause).
 
 ### `queueItem` — the private PurposeTube queue
 
@@ -93,17 +91,22 @@ interface Approval {
 
 Already tracks `{ date, seconds }` with local-midnight rollover via
 `getTodayUsage()` / `addUsageSeconds()`. Budget remaining =
-`dailyLimitMinutes*60 − seconds`, clamped at 0.
+`DAILY_LIMIT_MINUTES*60 − seconds`, clamped at 0.
 
 ---
 
 ## `lib/` additions
 
-- **`storage.ts`** — add the three items above + helpers listed.
+- **`storage.ts`** — add the two items above + helpers listed.
 - **`youtube.ts`** (new) — pure helpers, unit-testable without the DOM:
   - `parseVideoId(url): string | null` — handles `/watch?v=`, `youtu.be/`,
-    `/shorts/` paths (we don't *block* shorts, but we still ID them).
+    `/shorts/` paths.
   - `isWatchPage(url): boolean`.
+- **`distractions.ts`** (new) — Shorts and feed hiding (see
+  [Shorts & feed blocking](#5-shorts--feed-blocking)):
+  - `DISTRACTION_CSS` / `DISTRACTION_STYLE_ID` and
+    `installDistractionStyles(doc)`, which idempotently injects one `<style>`.
+  - `isShortsPage(url)`, `isHomePage(url)`.
 - **`time.ts`** (reuse) — `formatDuration`, `secondsUntilMidnight`, `todayKey`.
   Add `plus24h(instant)` for `approvedUntil`.
 
@@ -198,6 +201,11 @@ Periodically `touchApproval(videoId, currentTime)` (every flush tick) so
   `Replay this video` · `Back to Queue` · `Leave YouTube`.
 - Never auto-start another video.
 
+`Back to Queue` and `Leave YouTube` (here and on the Shorts block) send a
+message to the background script, which opens the queue page or closes the tab
+(blanking it when it can't be closed). The content script can't do either
+itself.
+
 ### 4. Budget tracking (reuse + refine)
 
 Count a second only when **all** hold: tab visible (`visibilityState`), video
@@ -209,15 +217,55 @@ actually `playing`, and **not** in an ad state (detect via
 just keeps counting (or we stop counting once over; either is fine since it only
 gates *new* approvals). Replaying an approved video is always allowed.
 
+### 5. Shorts & feed blocking
+
+Shorts and algorithmic feeds are removed outright rather than gated: there is
+no intent prompt or budget for them. `installDistractionStyles()` injects one
+`<style id="purposetube-distractions">` at content-script start, so hidden
+elements never flash in, and it keeps working across SPA navigation.
+
+**Hide Shorts everywhere in the UI** (desktop and mobile):
+
+- Sidebar and mini-guide entries (`ytd-guide-entry-renderer` /
+  `ytd-mini-guide-entry-renderer` linking to Shorts).
+- Shorts shelves on Home, Search and Subscriptions (`ytd-reel-shelf-renderer`,
+  `ytd-rich-shelf-renderer[is-shorts]`, `ytm-reel-shelf-renderer`,
+  `grid-shelf-view-model` with Shorts links).
+- The channel page's Shorts tab (`yt-tab-shape[tab-title="Shorts"]`).
+- Individual Shorts cards and lockups in search, grids and sidebars
+  (`ytm-shorts-lockup-view-model*`, and video renderers linking to
+  `/shorts/`).
+
+**Block direct `/shorts/*` navigation.** When `isShortsPage(location.href)`,
+the content script pauses playback and mounts the full-screen
+`ShortsBlockedOverlay`: a short "Shorts are turned off" message with
+`Open Queue` (primary), `Go back` and `Leave YouTube`. There is no play or
+bypass button. A blocked Shorts page never counts against the daily budget and
+never creates an approval.
+
+**Hide algorithmic feeds:**
+
+- Home feed: `ytd-browse[page-subtype="home"]` (its grid / `#primary`) and
+  `ytm-browse[page-subtype="home"]`. The header, search bar and sidebar
+  navigation stay.
+- Watch page sidebar recommendations: `#secondary #related`,
+  `ytd-watch-next-secondary-results-renderer`. The playlist panel
+  (`ytd-playlist-panel-renderer`) is not targeted and stays visible.
+- End-screen cards and walls: `.ytp-ce-element`, `.ytp-endscreen-content`,
+  `.ytp-videowall-still`, `.ytp-suggestion-set`,
+  `.ytp-autonav-endscreen-upnext-container`.
+
+Search results, Subscriptions and channel pages (minus their Shorts) keep
+working normally.
+
 ---
 
 ## Popup — `entrypoints/popup/App.tsx`
 
-Reads `settingsItem`, `usageItem`, `queueItem` via `useStorageItem`.
+Reads `usageItem`, `queueItem` via `useStorageItem`.
 
 - **Remaining daily playback time** — `formatDuration(remaining)` /
   "X minutes remaining today".
-- **Daily limit** field/stepper — default 30 min, writes `dailyLimitMinutes`.
 - **Saved queue** list — each row: thumbnail (if any), title, channel,
   durationText, with:
   - **Watch** → opens `entry.url` in a new/active tab with the queue marker
@@ -234,8 +282,8 @@ clear/reset actions.
 
 ## Options page — `entrypoints/options/App.tsx`
 
-Keep minimal for v1: daily-limit presets + the same reset control. No new
-required behavior here; everything functional lives in the popup and content
+Keep minimal for v1: an info page showing the fixed daily limit and today's
+usage. No settings; everything functional lives in the popup and content
 script.
 
 ---
@@ -246,6 +294,10 @@ Reuse the existing periodic `alarms` job that triggers daily rollover via
 `getTodayUsage()` so the counter resets at local midnight even with YouTube
 closed. No new alarms required (approval expiry is checked lazily on read).
 
+It also handles the content script's `Back to Queue` / `Open Queue` (open the
+queue page) and `Leave YouTube` (close the tab, or blank it as a fallback)
+messages.
+
 ---
 
 ## Testing
@@ -255,6 +307,8 @@ closed. No new alarms required (approval expiry is checked lazily on read).
 - Queue: add, dedupe, 30-cap rejection, remove, clear.
 - Approvals: validity window, 24h expiry, `markCompleted`, lazy prune.
 - Budget: remaining calc, midnight rollover (reuse existing usage tests).
+- `isShortsPage` / `isHomePage` across hosts and paths; `installDistractionStyles`
+  injects one style tag and stays idempotent.
 
 **E2E (Playwright + chrome-mv3 build, in `e2e/`):**
 > Built as chrome-mv3 only because Playwright supports extensions only in
@@ -267,6 +321,13 @@ closed. No new alarms required (approval expiry is checked lazily on read).
   already-approved video still plays/replays.
 - `Save to Queue Instead` → entry added, returns without playback.
 - End-of-video → end panel appears, no autoplay.
+- Back-navigation to an approved video (watch A approved → navigate away →
+  browser Back) → plays with **no** overlay.
+- `/shorts/<id>` → `ShortsBlockedOverlay` shown, video paused, no play button,
+  and the usage counter does not move.
+- Shorts shelves, sidebar entry and channel Shorts tab are hidden.
+- Home feed and watch-page recommendations are hidden; a playlist panel and
+  Search / Subscriptions results stay visible.
 
 ---
 
@@ -282,7 +343,9 @@ closed. No new alarms required (approval expiry is checked lazily on read).
    Clear-queue confirm, Reset-usage.
 5. **Queue→gate wiring** — `#pt=q` marker → 3s cooldown; `Save to Queue
    Instead`.
-6. **E2E** + polish.
+6. **Shorts & feed blocking** — `lib/distractions.ts` styles,
+   `ShortsBlockedOverlay` on `/shorts/*`, background routing for queue/leave.
+7. **E2E** + polish.
 
 Each step compiles (`npm run compile`), keeps tests green (`npm run test:run`),
 and leaves the extension loadable.

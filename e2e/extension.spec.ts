@@ -1,4 +1,13 @@
-import { test, expect, todayKey, mockYouTube } from './fixtures';
+import type { Page, Worker } from '@playwright/test';
+import {
+  test,
+  expect,
+  todayKey,
+  mockYouTube,
+  FAKE_TITLE,
+  FAKE_CHANNEL,
+  FAKE_DURATION,
+} from './fixtures';
 
 // `chrome` is the extension global available inside background.evaluate() callbacks,
 // which run in the service-worker context (not typed by WXT's `browser` types).
@@ -12,33 +21,94 @@ declare const chrome: {
 };
 
 const VIDEO_ID = 'dQw4w9WgXcQ';
+const OTHER_VIDEO_ID = 'jNQXAC9IVRw';
 const WATCH_URL = `https://www.youtube.com/watch?v=${VIDEO_ID}`;
 const GATE_TEXT = /why are you watching this/i;
 const BUDGET_TEXT = /daily budget is used/i;
+const SHORTS_TEXT = /shorts are turned off/i;
+
+interface StoredApproval {
+  videoId: string;
+  completed: boolean;
+}
+
+interface StoredQueueEntry {
+  videoId: string;
+  title: string;
+  channelName: string;
+  durationText?: string;
+}
+
+function validApproval(videoId: string) {
+  return {
+    videoId,
+    approvedAt: '2999-01-01T00:00:00Z',
+    approvedUntil: '2999-01-02T00:00:00Z',
+    intent: 'already chose this',
+    completed: false,
+    lastPosition: 0,
+    lastSeenAt: '2999-01-01T00:00:00Z',
+  };
+}
+
+function queueEntry(videoId: string) {
+  return {
+    videoId,
+    title: `Saved ${videoId}`,
+    channelName: 'Somebody',
+    url: `https://www.youtube.com/watch?v=${videoId}`,
+    savedAt: '2999-01-01T00:00:00Z',
+  };
+}
+
+async function seedStorage(
+  background: Worker,
+  {
+    usageSeconds = 0,
+    approvedIds = [],
+    queue = [],
+  }: { usageSeconds?: number; approvedIds?: string[]; queue?: object[] } = {},
+) {
+  const approvals = Object.fromEntries(approvedIds.map((id) => [id, validApproval(id)]));
+  await background.evaluate((items) => chrome.storage.local.set(items), {
+    usage: { date: todayKey(), seconds: usageSeconds },
+    approvals,
+    queue,
+  });
+}
+
+async function readStorage<T>(background: Worker, key: string): Promise<T | undefined> {
+  const items = await background.evaluate((k) => chrome.storage.local.get(k), key);
+  return items[key] as T | undefined;
+}
+
+const isPaused = (page: Page) => page.locator('#player').evaluate((el: HTMLVideoElement) => el.paused);
+
+const startButton = (page: Page) => page.getByRole('button', { name: /^start video/i });
+
+async function spaNavigate(page: Page, path: string) {
+  await page.evaluate((p) => {
+    history.pushState({}, '', p);
+    window.dispatchEvent(new Event('yt-navigate-finish'));
+  }, path);
+}
+
+async function endVideo(page: Page) {
+  await page.locator('#player').evaluate((el: HTMLVideoElement) => el.dispatchEvent(new Event('ended')));
+}
 
 test('gates an unapproved video: shows the intent overlay and pauses playback', async ({
   context,
   background,
 }) => {
   await mockYouTube(context);
-
-  await background.evaluate(async (date) => {
-    await chrome.storage.local.set({
-      usage: { date, seconds: 0 },
-      approvals: {},
-    });
-  }, todayKey());
+  await seedStorage(background);
 
   const page = await context.newPage();
   await page.goto(WATCH_URL);
 
   await expect(page.getByText(GATE_TEXT)).toBeVisible({ timeout: 10_000 });
-
-  await expect
-    .poll(() => page.locator('#player').evaluate((el: HTMLVideoElement) => el.paused), {
-      timeout: 5_000,
-    })
-    .toBe(true);
+  await expect.poll(() => isPaused(page), { timeout: 5_000 }).toBe(true);
 });
 
 test('does NOT gate a previously approved video (finish what you started)', async ({
@@ -46,38 +116,14 @@ test('does NOT gate a previously approved video (finish what you started)', asyn
   background,
 }) => {
   await mockYouTube(context);
-
-  await background.evaluate(
-    async ({ date, videoId }) => {
-      await chrome.storage.local.set({
-        usage: { date, seconds: 0 },
-        approvals: {
-          [videoId]: {
-            videoId,
-            approvedAt: '2999-01-01T00:00:00Z',
-            approvedUntil: '2999-01-02T00:00:00Z',
-            intent: 'already chose this',
-            completed: false,
-            lastPosition: 0,
-            lastSeenAt: '2999-01-01T00:00:00Z',
-          },
-        },
-      });
-    },
-    { date: todayKey(), videoId: VIDEO_ID },
-  );
+  await seedStorage(background, { approvedIds: [VIDEO_ID] });
 
   const page = await context.newPage();
   await page.goto(WATCH_URL);
 
   await page.waitForTimeout(2_000);
   await expect(page.getByText(GATE_TEXT)).toHaveCount(0);
-  // Video is allowed to play.
-  await expect
-    .poll(() => page.locator('#player').evaluate((el: HTMLVideoElement) => el.paused), {
-      timeout: 5_000,
-    })
-    .toBe(false);
+  await expect.poll(() => isPaused(page), { timeout: 5_000 }).toBe(false);
 });
 
 test('watch page offers a Save to PurposeTube Queue button that saves the video', async ({
@@ -85,27 +131,7 @@ test('watch page offers a Save to PurposeTube Queue button that saves the video'
   background,
 }) => {
   await mockYouTube(context);
-
-  await background.evaluate(
-    async ({ date, videoId }) => {
-      await chrome.storage.local.set({
-        usage: { date, seconds: 0 },
-        queue: [],
-        approvals: {
-          [videoId]: {
-            videoId,
-            approvedAt: '2999-01-01T00:00:00Z',
-            approvedUntil: '2999-01-02T00:00:00Z',
-            intent: 'already chose this',
-            completed: false,
-            lastPosition: 0,
-            lastSeenAt: '2999-01-01T00:00:00Z',
-          },
-        },
-      });
-    },
-    { date: todayKey(), videoId: VIDEO_ID },
-  );
+  await seedStorage(background, { approvedIds: [VIDEO_ID] });
 
   const page = await context.newPage();
   await page.goto(WATCH_URL);
@@ -116,10 +142,7 @@ test('watch page offers a Save to PurposeTube Queue button that saves the video'
 
   await expect(page.getByText(/saved to your queue/i)).toBeVisible();
   await expect
-    .poll(async () => {
-      const { queue } = await background.evaluate(() => chrome.storage.local.get('queue'));
-      return (queue as { videoId: string }[] | undefined)?.map((e) => e.videoId) ?? [];
-    })
+    .poll(async () => (await readStorage<StoredQueueEntry[]>(background, 'queue'))?.map((e) => e.videoId))
     .toEqual([VIDEO_ID]);
 
   // Saving again is a friendly no-op, not a duplicate entry.
@@ -132,19 +155,227 @@ test('blocks approval of a new video once the daily budget is spent', async ({
   background,
 }) => {
   await mockYouTube(context);
-
-  await background.evaluate(async (date) => {
-    await chrome.storage.local.set({
-      usage: { date, seconds: 99_999 },
-      approvals: {},
-    });
-  }, todayKey());
+  await seedStorage(background, { usageSeconds: 99_999 });
 
   const page = await context.newPage();
   await page.goto(WATCH_URL);
 
-  // The overlay shows the budget-used message...
   await expect(page.getByText(BUDGET_TEXT)).toBeVisible({ timeout: 10_000 });
-  // ...and "Start video" stays disabled (no intent field, budget exhausted).
   await expect(page.getByRole('button', { name: /budget used/i })).toBeDisabled();
+});
+
+test('a standard new video gets a 15s cooldown and needs 3 non-whitespace intent chars', async ({
+  context,
+  background,
+}) => {
+  test.setTimeout(45_000);
+  await mockYouTube(context);
+  await seedStorage(background);
+
+  const page = await context.newPage();
+  await page.goto(WATCH_URL);
+
+  await expect(startButton(page)).toHaveText(/start video \(1[3-5]s\)/i, { timeout: 10_000 });
+  await expect(startButton(page)).toBeDisabled();
+
+  const intent = page.getByRole('textbox');
+  await intent.fill(' a  b ');
+  await expect(startButton(page)).toHaveText(/^start video$/i, { timeout: 20_000 });
+  await expect(startButton(page)).toBeDisabled();
+
+  await intent.fill(' a  b c');
+  await expect(startButton(page)).toBeEnabled();
+});
+
+test('a queue-opened video gets a 3s cooldown, starts on approval and is not re-gated on reload', async ({
+  context,
+  background,
+}) => {
+  await mockYouTube(context);
+  await seedStorage(background);
+
+  const page = await context.newPage();
+  await page.goto(`${WATCH_URL}#pt=q`);
+
+  await expect(startButton(page)).toHaveText(/start video \([1-3]s\)/i, { timeout: 10_000 });
+  await page.getByRole('textbox').fill('learn geology');
+  await expect(startButton(page)).toBeEnabled({ timeout: 5_000 });
+  await startButton(page).click();
+
+  await expect(page.getByText(GATE_TEXT)).toHaveCount(0);
+  await expect.poll(() => isPaused(page), { timeout: 5_000 }).toBe(false);
+  await expect
+    .poll(async () => (await readStorage<Record<string, StoredApproval>>(background, 'approvals'))?.[VIDEO_ID])
+    .toBeTruthy();
+
+  await page.reload();
+  await expect(page.getByRole('button', { name: /save to purposetube queue/i })).toBeVisible({
+    timeout: 10_000,
+  });
+  await expect(page.getByText(GATE_TEXT)).toHaveCount(0);
+  await expect.poll(() => isPaused(page), { timeout: 5_000 }).toBe(false);
+});
+
+test('an already-approved video still plays when the budget is spent', async ({
+  context,
+  background,
+}) => {
+  await mockYouTube(context);
+  await seedStorage(background, { usageSeconds: 99_999, approvedIds: [VIDEO_ID] });
+
+  const page = await context.newPage();
+  await page.goto(WATCH_URL);
+
+  await expect(page.getByRole('button', { name: /save to purposetube queue/i })).toBeVisible({
+    timeout: 10_000,
+  });
+  await expect(page.getByText(GATE_TEXT)).toHaveCount(0);
+  await expect(page.getByText(BUDGET_TEXT)).toHaveCount(0);
+  await expect.poll(() => isPaused(page), { timeout: 5_000 }).toBe(false);
+});
+
+test('Save to Queue Instead stores the scraped video and leaves without playing it', async ({
+  context,
+  background,
+}) => {
+  await mockYouTube(context);
+  await seedStorage(background);
+
+  const page = await context.newPage();
+  await page.goto('https://www.youtube.com/');
+  await page.goto(WATCH_URL);
+
+  await expect(page.getByText(GATE_TEXT)).toBeVisible({ timeout: 10_000 });
+  await page.getByRole('button', { name: /save to queue instead/i }).click();
+
+  await expect(page).toHaveURL('https://www.youtube.com/');
+  const queue = await readStorage<StoredQueueEntry[]>(background, 'queue');
+  expect(queue).toEqual([
+    expect.objectContaining({
+      videoId: VIDEO_ID,
+      title: FAKE_TITLE,
+      channelName: FAKE_CHANNEL,
+      durationText: FAKE_DURATION,
+    }),
+  ]);
+  const approvals = await readStorage<Record<string, StoredApproval>>(background, 'approvals');
+  expect(approvals?.[VIDEO_ID]).toBeUndefined();
+});
+
+test('Save to Queue Instead shows a notice and stays when the queue is full', async ({
+  context,
+  background,
+}) => {
+  await mockYouTube(context);
+  const fullQueue = Array.from({ length: 30 }, (_, i) => queueEntry(`queued${String(i).padStart(5, '0')}`));
+  await seedStorage(background, { queue: fullQueue });
+
+  const page = await context.newPage();
+  await page.goto(WATCH_URL);
+
+  await expect(page.getByText(GATE_TEXT)).toBeVisible({ timeout: 10_000 });
+  await page.getByRole('button', { name: /save to queue instead/i }).click();
+
+  await expect(page.getByText(/queue is full/i)).toBeVisible();
+  await expect(page).toHaveURL(WATCH_URL);
+  await expect(page.getByText(GATE_TEXT)).toBeVisible();
+  expect(await readStorage<StoredQueueEntry[]>(background, 'queue')).toHaveLength(30);
+});
+
+test('the end of an approved video marks it completed and offers replay and the queue', async ({
+  context,
+  background,
+  extensionId,
+}) => {
+  await mockYouTube(context);
+  await seedStorage(background, { approvedIds: [VIDEO_ID] });
+
+  const page = await context.newPage();
+  await page.goto(WATCH_URL);
+  await expect(page.getByRole('button', { name: /save to purposetube queue/i })).toBeVisible({
+    timeout: 10_000,
+  });
+
+  await endVideo(page);
+  await expect(page.getByText(/finished/i)).toBeVisible();
+  await expect
+    .poll(async () => (await readStorage<Record<string, StoredApproval>>(background, 'approvals'))?.[VIDEO_ID]?.completed)
+    .toBe(true);
+
+  await page.getByRole('button', { name: /replay this video/i }).click();
+  await expect(page.getByText(/finished/i)).toHaveCount(0);
+  await expect(page.getByText(GATE_TEXT)).toHaveCount(0);
+  await expect.poll(() => isPaused(page), { timeout: 5_000 }).toBe(false);
+
+  await endVideo(page);
+  await page.getByRole('button', { name: /back to queue/i }).click();
+  await expect(page).toHaveURL(`chrome-extension://${extensionId}/popup.html`);
+});
+
+test('a Shorts page is blocked: video paused, no way to play, Open Queue leads to the queue', async ({
+  context,
+  background,
+  extensionId,
+}) => {
+  await mockYouTube(context);
+  await seedStorage(background);
+
+  const page = await context.newPage();
+  await page.goto(`https://www.youtube.com/shorts/${VIDEO_ID}`);
+
+  await expect(page.getByText(SHORTS_TEXT)).toBeVisible({ timeout: 10_000 });
+  await expect.poll(() => isPaused(page), { timeout: 5_000 }).toBe(true);
+  await expect(page.getByRole('button', { name: /start|play/i })).toHaveCount(0);
+  await expect(page.getByText(GATE_TEXT)).toHaveCount(0);
+
+  await page.waitForTimeout(2_000);
+  expect(await readStorage<{ seconds: number }>(background, 'usage')).toMatchObject({ seconds: 0 });
+
+  await page.getByRole('button', { name: /open queue/i }).click();
+  await expect(page).toHaveURL(`chrome-extension://${extensionId}/popup.html`);
+});
+
+test('Shorts shelves, the Home feed and watch recommendations are hidden; the playlist panel stays', async ({
+  context,
+  background,
+}) => {
+  await mockYouTube(context);
+  await seedStorage(background, { approvedIds: [VIDEO_ID] });
+
+  const page = await context.newPage();
+  await page.goto(WATCH_URL);
+
+  await expect(page.locator('ytd-reel-shelf-renderer')).toHaveCSS('display', 'none', { timeout: 10_000 });
+  await expect(page.locator('ytd-browse[page-subtype="home"] ytd-rich-grid-renderer')).toHaveCSS(
+    'display',
+    'none',
+  );
+  await expect(page.locator('#secondary #related')).toHaveCSS('display', 'none');
+  await expect(page.locator('#secondary ytd-playlist-panel-renderer')).toBeVisible();
+});
+
+test('going back from a gated video to an approved one removes the gate and plays', async ({
+  context,
+  background,
+}) => {
+  await mockYouTube(context);
+  await seedStorage(background, { approvedIds: [VIDEO_ID] });
+
+  const page = await context.newPage();
+  await page.goto(WATCH_URL);
+  await expect(page.getByRole('button', { name: /save to purposetube queue/i })).toBeVisible({
+    timeout: 10_000,
+  });
+
+  await spaNavigate(page, `/watch?v=${OTHER_VIDEO_ID}`);
+  await expect(page.getByText(GATE_TEXT)).toBeVisible({ timeout: 10_000 });
+  await expect.poll(() => isPaused(page), { timeout: 5_000 }).toBe(true);
+
+  await page.evaluate(() => history.back());
+  await expect(page).toHaveURL(WATCH_URL);
+  await page.evaluate(() => window.dispatchEvent(new Event('yt-navigate-finish')));
+
+  await expect(page.getByText(GATE_TEXT)).toHaveCount(0, { timeout: 5_000 });
+  await expect(page.getByRole('button', { name: /save to purposetube queue/i })).toBeVisible();
+  await expect.poll(() => isPaused(page), { timeout: 5_000 }).toBe(false);
 });

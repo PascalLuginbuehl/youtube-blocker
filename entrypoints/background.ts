@@ -1,14 +1,37 @@
+import type { Browser } from 'wxt/browser';
 import { getTodayUsage } from '@/lib/storage';
+import { isRuntimeMessage, type RuntimeMessage } from '@/lib/messages';
+
+async function openQueue(sender: Browser.runtime.MessageSender) {
+  const url = browser.runtime.getURL('/popup.html');
+  if (sender.tab?.id !== undefined) await browser.tabs.update(sender.tab.id, { url });
+  else await browser.tabs.create({ url });
+}
+
+async function leaveYouTube(sender: Browser.runtime.MessageSender) {
+  const tab = sender.tab;
+  if (tab?.id === undefined) return;
+  const tabsInWindow = await browser.tabs.query({ windowId: tab.windowId });
+  if (tabsInWindow.length > 1) await browser.tabs.remove(tab.id);
+  else await browser.tabs.update(tab.id, { url: 'about:blank' });
+}
+
+function handleMessage(message: RuntimeMessage, sender: Browser.runtime.MessageSender) {
+  switch (message.type) {
+    case 'open-queue':
+      return openQueue(sender);
+    case 'leave-youtube':
+      return leaveYouTube(sender);
+  }
+}
 
 /**
- * Background service worker. The content script does the per-second tracking;
- * the background just guarantees a daily rollover happens even if YouTube
- * isn't open at midnight, using a periodic alarm (survives MV3 idle).
+ * The content script does the per-second tracking; the background guarantees a
+ * daily rollover even if YouTube isn't open at midnight, and performs tab
+ * actions the content script can't.
  */
 export default defineBackground(() => {
-  // Created on every background startup, not in onInstalled: alarms don't
-  // survive a browser restart and onInstalled doesn't fire on startup.
-  // Re-evaluates (and resets if needed) roughly every 5 minutes.
+  // Created on every startup, not in onInstalled: alarms don't survive a browser restart.
   browser.alarms.create('daily-rollover', { periodInMinutes: 5 });
 
   browser.alarms.onAlarm.addListener((alarm) => {
@@ -16,5 +39,13 @@ export default defineBackground(() => {
       // getTodayUsage() resets the counter when the local date has changed.
       void getTodayUsage();
     }
+  });
+
+  // Fire-and-forget: no response is sent, since the sender tab may be closed or navigated away.
+  browser.runtime.onMessage.addListener((message: unknown, sender) => {
+    if (!isRuntimeMessage(message)) return;
+    handleMessage(message, sender).catch((error: unknown) => {
+      console.error(`PurposeTube: ${message.type} failed`, error);
+    });
   });
 });

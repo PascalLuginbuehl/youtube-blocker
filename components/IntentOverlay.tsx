@@ -33,17 +33,19 @@ export function IntentOverlay({
   const [countdown, setCountdown] = useState(cooldownSeconds);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const countingDown = countdown > 0;
+
   useEffect(() => {
-    if (countdown <= 0) return;
+    if (!countingDown) return;
     const id = setInterval(() => setCountdown((c) => Math.max(0, c - 1)), 1000);
     return () => clearInterval(id);
-  }, [countdown]);
+  }, [countingDown]);
 
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
 
-  const intentOk = intent.trim().length >= MIN_INTENT_CHARS;
+  const intentOk = intent.replace(/\s/g, '').length >= MIN_INTENT_CHARS;
   const canStart = intentOk && countdown === 0 && !budgetExhausted;
 
   return (

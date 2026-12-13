@@ -34,33 +34,48 @@ The repo pins Node via mise. If `mise` isn't activated in your shell
 ## Testing
 
 - **Unit/integration** (`test/`, Vitest + `WxtVitest`): runs `lib/` against an
-  in-memory `browser.storage` mock — Temporal math, URL parsing, and the
-  queue/approvals/budget storage logic. (Vitest excludes `e2e/`.)
+  in-memory `browser.storage` mock — Temporal math, URL parsing, Shorts/home URL
+  detection, distraction-style injection, and the queue/approvals/budget storage
+  logic. (Vitest excludes `e2e/`.)
 - **E2E** (`e2e/`, Playwright): loads the built **chrome-mv3** extension into a
-  headed Chromium, route-mocks `youtube.com` with a canvas-driven `<video>`, and
-  asserts the real content script gates an unapproved video (intent overlay +
-  paused video), stays out of the way for a pre-approved video, and shows the
-  budget-used message (Start disabled) when the budget is spent. Chromium is used
-  because Playwright only supports extensions there; the content script is
+  headed Chromium and route-mocks every `youtube.com` URL with one fake page
+  (`e2e/fixtures.ts`): a canvas-driven `<video>`, the watch metadata the content
+  script scrapes, and the distraction elements it hides. Tests seed
+  `chrome.storage.local` through the background worker and cover the gate
+  (15s / 3s cooldown, intent rule, budget-used), the approved path (no re-gate
+  on reload, SPA back-navigation, exhausted budget), Save to Queue Instead
+  (incl. full queue), the end panel, the Shorts block, and feed hiding. Queue /
+  leave actions are asserted by the tab landing on `popup.html`. If Chromium
+  fails to start with a socket-path error, run with `TMPDIR=/tmp`. Chromium is
+  used because Playwright only supports extensions there; the content script is
   identical across browsers.
 
 ## Architecture
 
 Entrypoints live in `entrypoints/`:
 
-- **`youtube.content.tsx`** — runs on `*.youtube.com`. On load + every SPA
-  navigation it resolves the current video: a **valid approval** (within 24h) →
+- **`youtube.content.tsx`** — runs on `*.youtube.com`. At start it installs the
+  distraction stylesheet (`lib/distractions.ts`), so Shorts UI, the Home feed,
+  watch-page recommendations and end-screen walls never render. On load + every
+  SPA navigation it routes: a `/shorts/*` page pauses every `<video>` and mounts
+  the full-screen **`ShortsBlockedOverlay`** (no way to play; never counts
+  budget); a watch page resolves the current video: a **valid approval** (within 24h) →
   show only the floating **`SaveToQueueButton`** ("Save to PurposeTube Queue",
   bottom-right); otherwise pause the `<video>` and mount the
   **`IntentOverlay`** gate (cooldown 15s standard / 3s when opened from the
   queue via the `#pt=q` marker, plus a ≥3-char intent field). Budget-exhausted +
   unapproved shows the "budget used" message and disables Start. Counts a second
-  of budget only when the tab is visible, the video is playing, and it's **not**
-  an ad; flushes every 5s. On `ended` it marks the approval completed, best-effort
-  disables autoplay, and shows the non-blocking **`EndPanel`**. All overlays live
-  in one isolated shadow root (state pushed in via a `setUi` bridge).
+  of budget only for an approved video with no gate up, when the tab is visible,
+  the video is playing, and it's **not** an ad; flushes every 5s. On `ended` it
+  marks the approval completed, best-effort disables autoplay, and shows the
+  non-blocking **`EndPanel`**. All overlays live in one isolated shadow root
+  (state pushed in via a `setUi` bridge). "Open/Back to Queue" and "Leave
+  YouTube" are sent to the background via `sendRuntimeMessage`.
 - **`background.ts`** — service worker. A periodic `alarms` job triggers the
-  daily rollover so the counter resets at local midnight even if YouTube is closed.
+  daily rollover so the counter resets at local midnight even if YouTube is
+  closed. It also handles the content script's runtime messages: `open-queue`
+  navigates the sender tab to `popup.html`, `leave-youtube` closes the tab (or
+  blanks it when it's the window's last tab).
 - **`popup/`** — toolbar UI: minutes remaining, the private queue (Watch /
   Remove per item, Clear-queue with confirm), reset-usage (dev).
 - **`options/`** — info page (the fixed daily limit + today's usage).
@@ -78,6 +93,11 @@ Shared code in `lib/`:
   (`approveVideo`, `getApproval`/`isApproved` with lazy 24h-expiry prune,
   `touchApproval`, `markCompleted`). **Single source of truth**; all contexts
   read/write here.
+- **`distractions.ts`** — `installDistractionStyles()` (one idempotent
+  `<style id="purposetube-distractions">`, one rule per selector so an
+  unsupported `:has` can't drop the rest) plus `isShortsPage()` / `isHomePage()`.
+- **`messages.ts`** — the `RuntimeMessage` union (`open-queue`,
+  `leave-youtube`), `isRuntimeMessage()` guard and `sendRuntimeMessage()`.
 - **`useStorageItem.ts`** — React hook subscribing a component to a storage item.
 
 ## Conventions

@@ -23,20 +23,23 @@ function App() {
     void getTodayUsage();
   }, []);
 
-  if (!usage || !queue) return <div className="w-80 p-4">Loading…</div>;
+  if (!usage || !queue) return <div className="mx-auto w-80 max-w-full p-4">Loading…</div>;
 
   const limitSeconds = DAILY_LIMIT_MINUTES * 60;
   const remaining = Math.max(0, limitSeconds - usage.seconds);
 
   // Opening from the queue counts as an intentional pick → 3s cooldown via the marker.
-  const watch = (entry: QueueEntry) => {
-    void browser.tabs.create({ url: `${entry.url}#${QUEUE_OPEN_HASH}` });
+  const watch = async (entry: QueueEntry) => {
+    const url = `${entry.url}#${QUEUE_OPEN_HASH}`;
+    const openedAsTab = await browser.tabs.getCurrent?.();
+    if (openedAsTab?.id !== undefined) await browser.tabs.update(openedAsTab.id, { url });
+    else await browser.tabs.create({ url });
   };
 
   const resetUsage = () => void usageItem.setValue({ date: todayKey(), seconds: 0 });
 
   return (
-    <div className="w-80 space-y-4 p-4">
+    <div className="mx-auto w-80 max-w-full space-y-4 p-4">
       <header className="flex items-center justify-between">
         <h1 className="text-base font-semibold">PurposeTube</h1>
         <Button variant="outline" size="sm" onClick={() => browser.runtime.openOptionsPage()}>
@@ -96,7 +99,7 @@ function App() {
                     {entry.durationText ? ` · ${entry.durationText}` : ''}
                   </p>
                   <div className="mt-1 flex gap-1">
-                    <Button size="sm" className="h-6 px-2 text-xs" onClick={() => watch(entry)}>
+                    <Button size="sm" className="h-6 px-2 text-xs" onClick={() => void watch(entry)}>
                       Watch
                     </Button>
                     <Button

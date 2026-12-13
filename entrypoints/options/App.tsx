@@ -26,6 +26,20 @@ function App() {
         </CardContent>
       </Card>
 
+      <Card>
+        <CardHeader>
+          <CardTitle>Focus protections</CardTitle>
+          <CardDescription>Always on, nothing to configure.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <ul className="list-disc space-y-1 pl-5 text-sm">
+            <li>Shorts are blocked.</li>
+            <li>Recommendation feeds on the home page and watch sidebar are hidden.</li>
+            <li>A video you approve stays approved for 24 hours: it is never paused or re-gated.</li>
+          </ul>
+        </CardContent>
+      </Card>
+
       {usage && (
         <p className="text-sm text-muted-foreground">
           Watched today: <span className="font-medium text-foreground">{formatDuration(usage.seconds)}</span>

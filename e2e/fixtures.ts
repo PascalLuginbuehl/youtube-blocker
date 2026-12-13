@@ -50,15 +50,37 @@ export function todayKey(): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+export const FAKE_TITLE = 'How Rivers Shape Valleys';
+export const FAKE_CHANNEL = 'Field Geology';
+export const FAKE_DURATION = '12:04';
+
 /**
- * Serve a deterministic stand-in for a YouTube watch page (the content script
- * still injects because the URL is youtube.com). The <video> is driven by a
- * canvas captureStream so it genuinely plays without any media file.
+ * Serve a deterministic stand-in for a YouTube page (the content script still
+ * injects because the URL is youtube.com). It carries the watch metadata the
+ * content script scrapes plus the distraction elements it hides. The <video> is
+ * driven by a canvas captureStream so it genuinely plays without any media file.
  */
 const FAKE_YOUTUBE_HTML = `<!doctype html>
-<html><head><meta charset="utf-8"><title>Fake YouTube</title></head>
-<body style="margin:0;background:#111">
-  <video id="player" muted playsinline style="width:100vw;height:60vh;background:#000"></video>
+<html><head><meta charset="utf-8"><title>${FAKE_TITLE} - YouTube</title></head>
+<body style="margin:0;background:#111;color:#eee">
+  <ytd-browse page-subtype="home">
+    <ytd-rich-grid-renderer>Recommended for you</ytd-rich-grid-renderer>
+  </ytd-browse>
+  <ytd-watch-flexy>
+    <div id="primary">
+      <div id="movie_player" class="html5-video-player">
+        <video id="player" muted playsinline style="width:100vw;height:60vh;background:#000"></video>
+        <span class="ytp-time-duration">${FAKE_DURATION}</span>
+      </div>
+      <h1 class="ytd-watch-metadata"><yt-formatted-string>${FAKE_TITLE}</yt-formatted-string></h1>
+      <div id="owner"><ytd-channel-name id="channel-name"><a href="/@fieldgeology">${FAKE_CHANNEL}</a></ytd-channel-name></div>
+      <ytd-reel-shelf-renderer>Shorts shelf</ytd-reel-shelf-renderer>
+    </div>
+    <div id="secondary">
+      <ytd-playlist-panel-renderer>Playlist panel</ytd-playlist-panel-renderer>
+      <div id="related">Up next recommendations</div>
+    </div>
+  </ytd-watch-flexy>
   <script>
     const v = document.getElementById('player');
     const c = document.createElement('canvas'); c.width = 320; c.height = 180;

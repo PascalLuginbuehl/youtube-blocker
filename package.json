@@ -1,6 +1,6 @@
 {
   "name": "youtube-blocker",
-  "description": "Manage and hard-limit your time on YouTube",
+  "description": "Intent-gated YouTube companion: daily budget, private queue, no Shorts or algorithmic feeds",
   "private": true,
   "version": "0.0.0",
   "type": "module",
