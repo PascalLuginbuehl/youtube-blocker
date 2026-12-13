@@ -29,15 +29,37 @@ npm run dev:firefox     # launch Firefox with the extension and hot reload
 npm run build:firefox   # production build in .output/firefox-mv2/
 ```
 
-To load a build by hand, open `about:debugging#/runtime/this-firefox`, click
-"Load Temporary Add-on" and pick `.output/firefox-mv2/manifest.json`.
+To load a build temporarily during development, open
+`about:debugging#/runtime/this-firefox`, click "Load Temporary Add-on" and pick
+`.output/firefox-mv2/manifest.json`.
+
+## Install & auto-update (Firefox)
+
+Signed unlisted `.xpi` builds and `updates.json` are published on GitHub
+Releases. Installing the signed `.xpi` once (`about:addons` → gear icon →
+"Install Add-on From File…") keeps PurposeTube installed permanently and lets
+Firefox auto-update from future releases.
+
+To cut a new release (requires `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET` from
+[AMO API keys](https://addons.mozilla.org/en-US/developers/addon/api/key) in
+GitHub Actions secrets, or in your local environment for `npm run sign:firefox`):
+
+```bash
+npm version patch
+git push --follow-tags
+```
+
+Pushing a `v*` tag runs `.github/workflows/release-firefox.yml`, which builds,
+signs the unlisted `.xpi` via Mozilla AMO, generates `updates.json` with a
+SHA-256 `update_hash`, and publishes both on the GitHub Release.
 
 ## Test it
 
 ```bash
-npm run compile    # type-check
-npm run test:run   # Vitest unit and integration tests
-npm run test:e2e   # build chrome-mv3 and run Playwright against it
+npm run compile       # type-check
+npm run test:run      # Vitest unit and integration tests
+npm run lint:firefox  # Mozilla addons-linter (--self-hosted)
+npm run test:e2e      # build chrome-mv3 and run Playwright against it
 ```
 
 The E2E suite uses Chromium because Playwright only loads extensions there; the

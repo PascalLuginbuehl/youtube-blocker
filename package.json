@@ -2,13 +2,15 @@
   "name": "youtube-blocker",
   "description": "Intent-gated YouTube companion: daily budget, private queue, no Shorts or algorithmic feeds",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "wxt",
     "dev:firefox": "wxt -b firefox",
     "build": "wxt build",
     "build:firefox": "wxt build -b firefox",
+    "lint:firefox": "wxt build -b firefox && web-ext lint --self-hosted --source-dir=.output/firefox-mv2",
+    "sign:firefox": "node scripts/sign-firefox.mjs",
     "zip": "wxt zip",
     "zip:firefox": "wxt zip -b firefox",
     "compile": "tsc --noEmit",
@@ -40,6 +42,7 @@
     "tailwindcss": "^4.3.1",
     "typescript": "^6.0.3",
     "vitest": "^4.1.9",
+    "web-ext": "^10.10.0",
     "wxt": "^0.20.27"
   }
 }

@@ -13,6 +13,7 @@ export default defineConfig({
     browser_specific_settings: {
       gecko: {
         id: 'youtube-blocker@pascal.luginbuehl',
+        update_url: 'https://github.com/PascalLuginbuehl/youtube-blocker/releases/latest/download/updates.json',
         data_collection_permissions: { required: ['none'] },
       },
     },
