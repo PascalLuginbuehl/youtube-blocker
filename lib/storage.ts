@@ -56,6 +56,12 @@ export const approvalsItem = storage.defineItem<Record<string, Approval>>('local
   version: 1,
 });
 
+/** Speed last picked in the watch-page speed picker; applied to every approved video. */
+export const playbackRateItem = storage.defineItem<number>('local:playbackRate', {
+  fallback: 1,
+  version: 1,
+});
+
 /** Read today's usage, resetting the counter if we've rolled into a new day. */
 export async function getTodayUsage(): Promise<Usage> {
   const today = todayKey();

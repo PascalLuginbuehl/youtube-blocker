@@ -61,8 +61,9 @@ Entrypoints live in `entrypoints/`:
   to `/feed/subscriptions`; a `/shorts/*` page pauses every `<video>` and mounts
   the full-screen **`ShortsBlockedOverlay`** (no way to play; never counts
   budget); a watch page resolves the current video: a **valid approval** (within 24h) →
-  show only the floating **`SaveToQueueButton`** ("Save to PurposeTube Queue",
-  bottom-right); otherwise pause the `<video>` and mount the
+  show only the floating **`PlaybackSpeedPicker`** (1×–2×; the pick is stored
+  and re-applied to every approved video on load) and **`SaveToQueueButton`**
+  ("Save to PurposeTube Queue", bottom-right); otherwise pause the `<video>` and mount the
   **`IntentOverlay`** gate (cooldown 15s standard / 3s when opened from the
   queue via the `#pt=q` marker, plus a ≥3-char intent field). Budget-exhausted +
   unapproved shows the "budget used" message and disables Start. Counts a second
@@ -88,7 +89,7 @@ Shared code in `lib/`:
 - **`youtube.ts`** — pure, DOM-free URL helpers: `parseVideoId()`,
   `isWatchPage()`, `isQueueOpen()` / `QUEUE_OPEN_HASH`, `thumbnailFor()`, `VideoMeta`.
 - **`storage.ts`** — typed WXT storage items (`usageItem`, `queueItem`,
-  `approvalsItem`) + the hardcoded `DAILY_LIMIT_MINUTES` budget + helpers:
+  `approvalsItem`, `playbackRateItem`) + the hardcoded `DAILY_LIMIT_MINUTES` budget + helpers:
   budget (`getRemainingSeconds`), queue
   (`addToQueue` 30-cap/dedupe, `removeFromQueue`, `clearQueue`), approvals
   (`approveVideo`, `getApproval`/`isApproved` with lazy 24h-expiry prune,

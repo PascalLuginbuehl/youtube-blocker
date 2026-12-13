@@ -67,13 +67,15 @@ async function seedStorage(
     usageSeconds = 0,
     approvedIds = [],
     queue = [],
-  }: { usageSeconds?: number; approvedIds?: string[]; queue?: object[] } = {},
+    playbackRate = 1,
+  }: { usageSeconds?: number; approvedIds?: string[]; queue?: object[]; playbackRate?: number } = {},
 ) {
   const approvals = Object.fromEntries(approvedIds.map((id) => [id, validApproval(id)]));
   await background.evaluate((items) => chrome.storage.local.set(items), {
     usage: { date: todayKey(), seconds: usageSeconds },
     approvals,
     queue,
+    playbackRate,
   });
 }
 
@@ -91,6 +93,35 @@ async function spaNavigate(page: Page, path: string) {
     history.pushState({}, '', p);
     window.dispatchEvent(new Event('yt-navigate-finish'));
   }, path);
+}
+
+const playbackRate = (page: Page) => page.locator('#player').evaluate((el: HTMLVideoElement) => el.playbackRate);
+
+/** Chromium pins a MediaStream source at 1×, so speed tests swap in a looping, silent WAV file. */
+async function useFileBackedVideo(page: Page) {
+  await page.locator('#player').evaluate((video: HTMLVideoElement) => {
+    const sampleRate = 8000;
+    const dataBytes = sampleRate * 2;
+    const wav = new DataView(new ArrayBuffer(44 + dataBytes));
+    const ascii = (offset: number, text: string) =>
+      [...text].forEach((char, i) => wav.setUint8(offset + i, char.charCodeAt(0)));
+    ascii(0, 'RIFF');
+    wav.setUint32(4, 36 + dataBytes, true);
+    ascii(8, 'WAVEfmt ');
+    wav.setUint32(16, 16, true);
+    wav.setUint16(20, 1, true);
+    wav.setUint16(22, 1, true);
+    wav.setUint32(24, sampleRate, true);
+    wav.setUint32(28, sampleRate * 2, true);
+    wav.setUint16(32, 2, true);
+    wav.setUint16(34, 16, true);
+    ascii(36, 'data');
+    wav.setUint32(40, dataBytes, true);
+    video.srcObject = null;
+    video.loop = true;
+    video.src = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
+    void video.play();
+  });
 }
 
 async function endVideo(page: Page) {
@@ -148,6 +179,43 @@ test('watch page offers a Save to PurposeTube Queue button that saves the video'
   // Saving again is a friendly no-op, not a duplicate entry.
   await saveButton.click();
   await expect(page.getByText(/already in your queue/i)).toBeVisible();
+});
+
+test('watch page speed picker sets the playback rate and follows outside rate changes', async ({
+  context,
+  background,
+}) => {
+  await mockYouTube(context);
+  await seedStorage(background, { approvedIds: [VIDEO_ID] });
+
+  const page = await context.newPage();
+  await page.goto(WATCH_URL);
+  const speed = page.getByRole('group', { name: /playback speed/i });
+  await expect(speed).toBeVisible({ timeout: 10_000 });
+  await useFileBackedVideo(page);
+  await expect(speed.getByRole('button', { name: '1×', pressed: true })).toBeVisible();
+
+  await speed.getByRole('button', { name: '1.5×' }).click();
+  await expect.poll(() => playbackRate(page)).toBe(1.5);
+  await expect(speed.getByRole('button', { name: '1.5×', pressed: true })).toBeVisible();
+  await expect.poll(() => readStorage<number>(background, 'playbackRate')).toBe(1.5);
+
+  await page.locator('#player').evaluate((el: HTMLVideoElement) => (el.playbackRate = 2));
+  await expect(speed.getByRole('button', { name: '2×', pressed: true })).toBeVisible();
+});
+
+test('the last picked speed is applied when an approved video loads', async ({ context, background }) => {
+  await mockYouTube(context);
+  await seedStorage(background, { approvedIds: [VIDEO_ID], playbackRate: 1.75 });
+
+  const page = await context.newPage();
+  await page.goto(WATCH_URL);
+  const speed = page.getByRole('group', { name: /playback speed/i });
+  await expect(speed).toBeVisible({ timeout: 10_000 });
+  await useFileBackedVideo(page);
+
+  await expect.poll(() => playbackRate(page)).toBe(1.75);
+  await expect(speed.getByRole('button', { name: '1.75×', pressed: true })).toBeVisible();
 });
 
 test('blocks approval of a new video once the daily budget is spent', async ({

@@ -5,6 +5,7 @@ import { EndPanel } from '@/components/EndPanel';
 import { SaveToQueueButton } from '@/components/SaveToQueueButton';
 import { ShortsBlockedOverlay } from '@/components/ShortsBlockedOverlay';
 import { SubscriptionsLink } from '@/components/SubscriptionsLink';
+import { PlaybackSpeedPicker } from '@/components/PlaybackSpeedPicker';
 import {
   addUsageSeconds,
   getRemainingSeconds,
@@ -13,6 +14,7 @@ import {
   touchApproval,
   markCompleted,
   addToQueue,
+  playbackRateItem,
   type AddToQueueResult,
 } from '@/lib/storage';
 import { parseVideoId, isWatchPage, isQueueOpen, thumbnailFor, type VideoMeta } from '@/lib/youtube';
@@ -25,6 +27,13 @@ const FLUSH_EVERY_SECONDS = 5;
 const STANDARD_COOLDOWN = 15;
 const QUEUE_COOLDOWN = 3;
 const QUEUE_FULL_NOTICE = 'Queue is full (30). Remove something in the popup first.';
+
+type WatchUi = {
+  kind: 'watch';
+  playbackRate: number;
+  onPlaybackRateChange: (rate: number) => void;
+  onSave: () => Promise<AddToQueueResult>;
+};
 
 type GateUi = {
   kind: 'gate';
@@ -41,7 +50,7 @@ type GateUi = {
 type UiState =
   | { kind: 'none' }
   | { kind: 'home' }
-  | { kind: 'watch'; onSave: () => Promise<AddToQueueResult> }
+  | WatchUi
   | GateUi
   | { kind: 'shorts'; onGoBack: () => void; onOpenQueue: () => void; onLeave: () => void }
   | { kind: 'end'; onReplay: () => void; onBackToQueue: () => void; onLeave: () => void; onDismiss: () => void };
@@ -68,7 +77,12 @@ function GateApp() {
     return <SubscriptionsLink />;
   }
   if (s.kind === 'watch') {
-    return <SaveToQueueButton onSave={s.onSave} />;
+    return (
+      <div className="fixed right-4 bottom-4 z-[2147483647] flex flex-col items-end gap-2">
+        <PlaybackSpeedPicker rate={s.playbackRate} onChange={s.onPlaybackRateChange} />
+        <SaveToQueueButton onSave={s.onSave} />
+      </div>
+    );
   }
   if (s.kind === 'gate') {
     return (
@@ -181,11 +195,26 @@ export default defineContentScript({
       toggle?.click();
     }
 
-    /** Resolved watch page: show the floating Save-to-Queue button. */
+    let preferredRate = await playbackRateItem.getValue();
+    playbackRateItem.watch((rate) => (preferredRate = rate));
+
+    function applyPreferredRate() {
+      const v = getVideo();
+      if (v) v.playbackRate = preferredRate;
+    }
+
+    /** Resolved watch page: show the floating speed picker and Save-to-Queue button. */
     function showWatchUi(videoId: string) {
+      applyPreferredRate();
       // Meta is scraped at click time so the title/duration are fully loaded.
       setUi({
         kind: 'watch',
+        playbackRate: getVideo()?.playbackRate ?? preferredRate,
+        onPlaybackRateChange: (rate) => {
+          preferredRate = rate;
+          void playbackRateItem.setValue(rate);
+          applyPreferredRate();
+        },
         onSave: () => addToQueue({ ...scrapeMeta(videoId), savedAt: nowInstant() }),
       });
     }
@@ -341,6 +370,18 @@ export default defineContentScript({
     // space/k reach the player behind the overlay; the 1s loop is too slow).
     document.addEventListener('play', () => {
       if (gateActive) pauseAllVideos();
+    }, true);
+
+    // A newly loaded source starts at the element's default rate, so re-apply the stored one.
+    document.addEventListener('loadedmetadata', (e) => {
+      if (e.target instanceof HTMLVideoElement && resolvedFor !== null) e.target.playbackRate = preferredRate;
+    }, true);
+
+    // Mirrors speed changes from YouTube's own menu and shortcuts into the picker.
+    document.addEventListener('ratechange', (e) => {
+      if (e.target instanceof HTMLVideoElement && uiState.kind === 'watch') {
+        setUi({ ...uiState, playbackRate: e.target.playbackRate });
+      }
     }, true);
 
     // ── Budget tracking loop ─────────────────────────────────────────────────────

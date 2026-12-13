@@ -12,7 +12,7 @@ export interface SaveToQueueButtonProps {
   onSave: () => Promise<AddToQueueResult>;
 }
 
-/** Floating watch-page button that saves the current video to the private queue. */
+/** Watch-page button that saves the current video to the private queue. */
 export function SaveToQueueButton({ onSave }: SaveToQueueButtonProps) {
   const [feedback, setFeedback] = useState<AddToQueueResult | null>(null);
 
@@ -23,7 +23,7 @@ export function SaveToQueueButton({ onSave }: SaveToQueueButtonProps) {
   }, [feedback]);
 
   return (
-    <div className="fixed right-4 bottom-4 z-[2147483647] flex flex-col items-end gap-2">
+    <div className="flex flex-col items-end gap-2">
       {feedback && (
         <p className="max-w-64 rounded-md border bg-background p-2 text-xs text-foreground shadow-lg">
           {FEEDBACK[feedback]}
