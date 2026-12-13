@@ -56,8 +56,11 @@ export function isShortsPage(url: string): boolean {
   return path === '/shorts' || !!path?.startsWith('/shorts/');
 }
 
+const VIDEO_HOME_HOSTS: ReadonlySet<string> = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com']);
+
 export function isHomePage(url: string): boolean {
-  return parseYouTubeUrl(url)?.pathname === '/';
+  const u = parseYouTubeUrl(url);
+  return !!u && VIDEO_HOME_HOSTS.has(u.hostname) && u.pathname === '/';
 }
 
 export function installDistractionStyles(doc: Document = document): HTMLStyleElement {

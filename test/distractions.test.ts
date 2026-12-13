@@ -49,6 +49,11 @@ describe('isHomePage', () => {
     expect(isHomePage('https://www.youtube.com/feed/subscriptions')).toBe(false);
   });
 
+  it('is false on other YouTube apps such as Music and TV', () => {
+    expect(isHomePage('https://music.youtube.com/')).toBe(false);
+    expect(isHomePage('https://tv.youtube.com/')).toBe(false);
+  });
+
   it('is false for non-YouTube hosts and invalid URLs', () => {
     expect(isHomePage('https://example.com/')).toBe(false);
     expect(isHomePage('not a url')).toBe(false);
