@@ -14,11 +14,11 @@ export const test = base.extend<{
   background: Worker;
   extensionId: string;
 }>({
-  context: async ({}, use) => {
+  context: async ({ headless }, use) => {
     const context = await chromium.launchPersistentContext('', {
-      // Extensions require a headed browser. Set PWDEBUG/HEADED=0 envs upstream
-      // if you ever need to flip this.
-      headless: false,
+      // The headless shell can't load extensions; the full Chromium build in new headless mode can.
+      channel: 'chromium',
+      headless,
       args: [
         `--disable-extensions-except=${EXTENSION_PATH}`,
         `--load-extension=${EXTENSION_PATH}`,

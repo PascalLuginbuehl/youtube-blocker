@@ -38,7 +38,8 @@ The repo pins Node via mise. If `mise` isn't activated in your shell
   detection, distraction-style injection, and the queue/approvals/budget storage
   logic. (Vitest excludes `e2e/`.)
 - **E2E** (`e2e/`, Playwright): loads the built **chrome-mv3** extension into a
-  headed Chromium and route-mocks every `youtube.com` URL with one fake page
+  headless Chromium (`npm run test:e2e -- --headed` to watch) and
+  route-mocks every `youtube.com` URL with one fake page
   (`e2e/fixtures.ts`): a canvas-driven `<video>`, the watch metadata the content
   script scrapes, and the distraction elements it hides. Tests seed
   `chrome.storage.local` through the background worker and cover the gate
