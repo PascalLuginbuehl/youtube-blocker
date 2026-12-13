@@ -21,7 +21,19 @@ jobs:
 
       - run: npm ci
 
+      - name: Check whether release already exists
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Verify tag matches package.json version
+        if: steps.existing.outputs.exists != 'true'
         run: |
           TAG="${GITHUB_REF_NAME#v}"
           PKG="$(node -p "require('./package.json').version")"
@@ -30,16 +42,20 @@ jobs:
             exit 1
           fi
 
-      - run: npm run compile
-      - run: npm run test:run
+      - if: steps.existing.outputs.exists != 'true'
+        run: npm run compile
+      - if: steps.existing.outputs.exists != 'true'
+        run: npm run test:run
 
       - name: Build and sign unlisted XPI
+        if: steps.existing.outputs.exists != 'true'
         env:
           WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY }}
           WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
         run: npm run sign:firefox
 
       - name: Publish GitHub Release
+        if: steps.existing.outputs.exists != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
