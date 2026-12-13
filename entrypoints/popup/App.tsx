@@ -1,15 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { useStorageItem } from '@/lib/useStorageItem';
-import {
-  usageItem,
-  queueItem,
-  getTodayUsage,
-  removeFromQueue,
-  clearQueue,
-  DAILY_LIMIT_MINUTES,
-  type QueueEntry,
-} from '@/lib/storage';
+import { usageItem, queueItem, DAILY_LIMIT_MINUTES, type QueueEntry } from '@/lib/storage';
+import { requestStorage } from '@/lib/storageRequests';
 import { formatDuration } from '@/lib/time';
 import { QUEUE_OPEN_HASH } from '@/lib/youtube';
 
@@ -20,7 +13,7 @@ function App() {
 
   // Ensure the day rollover runs when the popup opens.
   useEffect(() => {
-    void getTodayUsage();
+    void requestStorage('getTodayUsage');
   }, []);
 
   if (!usage || !queue) return <div className="mx-auto w-80 max-w-full p-4">Loading…</div>;
@@ -62,7 +55,7 @@ function App() {
                   variant="destructive"
                   size="sm"
                   onClick={() => {
-                    void clearQueue();
+                    void requestStorage('clearQueue');
                     setConfirmingClear(false);
                   }}
                 >
@@ -104,7 +97,7 @@ function App() {
                       size="sm"
                       variant="outline"
                       className="h-6 px-2 text-xs"
-                      onClick={() => void removeFromQueue(entry.videoId)}
+                      onClick={() => void requestStorage('removeFromQueue', entry.videoId)}
                     >
                       Remove
                     </Button>

@@ -78,7 +78,8 @@ Entrypoints live in `entrypoints/`:
   daily rollover so the counter resets at local midnight even if YouTube is
   closed. It also handles the content script's runtime messages: `open-queue`
   navigates the sender tab to `popup.html`, `leave-youtube` closes the tab (or
-  blanks it when it's the window's last tab).
+  blanks it when it's the window's last tab). It is also the only context that
+  runs the read-modify-write storage helpers (see `storageRequests.ts`).
 - **`popup/`** — toolbar UI: minutes remaining, the private queue (Watch /
   Remove per item, Clear-queue with confirm).
 - **`options/`** — info page (the fixed daily limit + today's usage).
@@ -94,13 +95,17 @@ Shared code in `lib/`:
   budget (`getRemainingSeconds`), queue
   (`addToQueue` 30-cap/dedupe, `removeFromQueue`, `clearQueue`), approvals
   (`approveVideo`, `getApproval`/`isApproved` with lazy 24h-expiry prune,
-  `touchApproval`, `markCompleted`). **Single source of truth**; all contexts
-  read/write here.
+  `touchApproval`, `markCompleted`), each queued so overlapping calls in one
+  context can't overwrite each other. **Single source of truth**; any context
+  may read the items, but the helpers run only in the background.
 - **`distractions.ts`** — `installDistractionStyles()` (one idempotent
   `<style id="purposetube-distractions">`, one rule per selector so an
   unsupported `:has` can't drop the rest) plus `isShortsPage()` / `isHomePage()`.
 - **`messages.ts`** — the `RuntimeMessage` union (`open-queue`,
   `leave-youtube`), `isRuntimeMessage()` guard and `sendRuntimeMessage()`.
+- **`storageRequests.ts`** — `requestStorage(operation, ...args)`: the content
+  script, popup and options page call the `storage.ts` helpers through it, so
+  the background runs every write and tabs can't lose each other's updates.
 - **`useStorageItem.ts`** — React hook subscribing a component to a storage item.
 
 ## Conventions
@@ -108,7 +113,9 @@ Shared code in `lib/`:
 - **Path alias `@/`** maps to the project root (`tsconfig.json` + WXT). Import as `@/lib/...`, `@/components/...`.
 - **Adding UI components:** `npx shadcn@latest add <name>` — it writes to `components/ui/` in-project. (Note: `shadcn init` doesn't recognize WXT as a framework; only `add` is needed now that the project is set up.)
 - **Cross-context state** must go through `lib/storage.ts`, never component-local
-  state that needs to persist or sync between popup/content/background.
+  state that needs to persist or sync between popup/content/background. Outside
+  the background, change it with `requestStorage()`, not by calling the helpers
+  or `setValue` on a read-modify-write item directly.
 - **Time math** uses Temporal, never the legacy `Date`. The daily budget resets at
   the user's **local** midnight.
 - Firefox builds target **MV2** (WXT default for Firefox). The Gecko extension ID

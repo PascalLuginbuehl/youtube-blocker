@@ -1,10 +1,16 @@
+import { useEffect } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useStorageItem } from '@/lib/useStorageItem';
 import { usageItem, DAILY_LIMIT_MINUTES } from '@/lib/storage';
+import { requestStorage } from '@/lib/storageRequests';
 import { formatDuration } from '@/lib/time';
 
 function App() {
   const [usage] = useStorageItem(usageItem);
+
+  useEffect(() => {
+    void requestStorage('getTodayUsage');
+  }, []);
 
   return (
     <div className="mx-auto max-w-xl space-y-6 p-8">

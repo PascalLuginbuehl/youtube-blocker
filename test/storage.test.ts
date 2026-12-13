@@ -127,4 +127,12 @@ describe('approvals', () => {
     expect(a?.lastPosition).toBe(42);
     expect(a?.completed).toBe(true);
   });
+
+  it('keeps every write when updates to the same item overlap', async () => {
+    await Promise.all([addUsageSeconds(5), addUsageSeconds(5), addUsageSeconds(5)]);
+    expect((await usageItem.getValue()).seconds).toBe(15);
+
+    await Promise.all([approveVideo('aaaaaaaaaaa', 'one'), approveVideo('bbbbbbbbbbb', 'two')]);
+    expect(Object.keys(await approvalsItem.getValue()).sort()).toEqual(['aaaaaaaaaaa', 'bbbbbbbbbbb']);
+  });
 });

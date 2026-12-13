@@ -1,6 +1,7 @@
 import type { Browser } from 'wxt/browser';
 import { getTodayUsage } from '@/lib/storage';
 import { isRuntimeMessage, type RuntimeMessage } from '@/lib/messages';
+import { handleStorageRequest, isStorageRequest } from '@/lib/storageRequests';
 
 async function openQueue(sender: Browser.runtime.MessageSender) {
   const url = browser.runtime.getURL('/popup.html');
@@ -27,8 +28,8 @@ function handleMessage(message: RuntimeMessage, sender: Browser.runtime.MessageS
 
 /**
  * The content script does the per-second tracking; the background guarantees a
- * daily rollover even if YouTube isn't open at midnight, and performs tab
- * actions the content script can't.
+ * daily rollover even if YouTube isn't open at midnight, runs every storage
+ * write, and performs tab actions the content script can't.
  */
 export default defineBackground(() => {
   // Created on every startup, not in onInstalled: alarms don't survive a browser restart.
@@ -41,8 +42,12 @@ export default defineBackground(() => {
     }
   });
 
-  // Fire-and-forget: no response is sent, since the sender tab may be closed or navigated away.
-  browser.runtime.onMessage.addListener((message: unknown, sender) => {
+  browser.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
+    if (isStorageRequest(message)) {
+      void handleStorageRequest(message).then(sendResponse);
+      return true;
+    }
+    // Fire-and-forget: no response is sent, since the sender tab may be closed or navigated away.
     if (!isRuntimeMessage(message)) return;
     handleMessage(message, sender).catch((error: unknown) => {
       console.error(`PurposeTube: ${message.type} failed`, error);

@@ -62,8 +62,21 @@ export const playbackRateItem = storage.defineItem<number>('local:playbackRate',
   version: 1,
 });
 
+let pendingWrites: Promise<unknown> = Promise.resolve();
+
+/** Runs read-modify-write tasks one at a time, so no task overwrites another's result. */
+function serialized<T>(task: () => Promise<T>): Promise<T> {
+  const result = pendingWrites.then(task);
+  pendingWrites = result.catch(() => undefined);
+  return result;
+}
+
 /** Read today's usage, resetting the counter if we've rolled into a new day. */
-export async function getTodayUsage(): Promise<Usage> {
+export function getTodayUsage(): Promise<Usage> {
+  return serialized(rollOverUsage);
+}
+
+async function rollOverUsage(): Promise<Usage> {
   const today = todayKey();
   const current = await usageItem.getValue();
   if (current.date !== today) {
@@ -75,11 +88,13 @@ export async function getTodayUsage(): Promise<Usage> {
 }
 
 /** Add watched seconds to today's counter (handles day rollover). Returns the new total. */
-export async function addUsageSeconds(delta: number): Promise<number> {
-  const today = await getTodayUsage();
-  const next = { date: today.date, seconds: today.seconds + Math.max(0, delta) };
-  await usageItem.setValue(next);
-  return next.seconds;
+export function addUsageSeconds(delta: number): Promise<number> {
+  return serialized(async () => {
+    const today = await rollOverUsage();
+    const next = { date: today.date, seconds: today.seconds + Math.max(0, delta) };
+    await usageItem.setValue(next);
+    return next.seconds;
+  });
 }
 
 /** Seconds of budget left today (clamped at 0). */
@@ -93,21 +108,25 @@ export async function getRemainingSeconds(): Promise<number> {
 export type AddToQueueResult = 'added' | 'duplicate' | 'full';
 
 /** Add a video to the queue. No-op success if already queued; rejects when full. */
-export async function addToQueue(entry: QueueEntry): Promise<AddToQueueResult> {
-  const queue = await queueItem.getValue();
-  if (queue.some((e) => e.videoId === entry.videoId)) return 'duplicate';
-  if (queue.length >= MAX_QUEUE_SIZE) return 'full';
-  await queueItem.setValue([...queue, entry]);
-  return 'added';
+export function addToQueue(entry: QueueEntry): Promise<AddToQueueResult> {
+  return serialized(async () => {
+    const queue = await queueItem.getValue();
+    if (queue.some((e) => e.videoId === entry.videoId)) return 'duplicate';
+    if (queue.length >= MAX_QUEUE_SIZE) return 'full';
+    await queueItem.setValue([...queue, entry]);
+    return 'added';
+  });
 }
 
-export async function removeFromQueue(videoId: string): Promise<void> {
-  const queue = await queueItem.getValue();
-  await queueItem.setValue(queue.filter((e) => e.videoId !== videoId));
+export function removeFromQueue(videoId: string): Promise<void> {
+  return serialized(async () => {
+    const queue = await queueItem.getValue();
+    await queueItem.setValue(queue.filter((e) => e.videoId !== videoId));
+  });
 }
 
-export async function clearQueue(): Promise<void> {
-  await queueItem.setValue([]);
+export function clearQueue(): Promise<void> {
+  return serialized(() => queueItem.setValue([]));
 }
 
 // ── Approvals ──────────────────────────────────────────────────────────────────
@@ -119,44 +138,46 @@ export async function isApproved(videoId: string): Promise<boolean> {
 
 /** Get a *valid* approval, or null if absent/expired. Prunes expired records lazily. */
 export async function getApproval(videoId: string): Promise<Approval | null> {
-  const all = await pruneExpired();
+  const all = await serialized(pruneExpired);
   return all[videoId] ?? null;
 }
 
 /** Approve a video for the next {@link APPROVAL_TTL_HOURS} hours. */
-export async function approveVideo(videoId: string, intent: string): Promise<Approval> {
-  const all = await approvalsItem.getValue();
-  const approvedAt = nowInstant();
-  const approval: Approval = {
-    videoId,
-    approvedAt,
-    approvedUntil: plusHours(approvedAt, APPROVAL_TTL_HOURS),
-    intent,
-    completed: false,
-    lastPosition: 0,
-    lastSeenAt: approvedAt,
-  };
-  await approvalsItem.setValue({ ...all, [videoId]: approval });
-  return approval;
-}
-
-/** Update playback position / last-seen for an existing approval (no-op if absent). */
-export async function touchApproval(videoId: string, position: number): Promise<void> {
-  const all = await approvalsItem.getValue();
-  const existing = all[videoId];
-  if (!existing) return;
-  await approvalsItem.setValue({
-    ...all,
-    [videoId]: { ...existing, lastPosition: position, lastSeenAt: nowInstant() },
+export function approveVideo(videoId: string, intent: string): Promise<Approval> {
+  return serialized(async () => {
+    const all = await approvalsItem.getValue();
+    const approvedAt = nowInstant();
+    const approval: Approval = {
+      videoId,
+      approvedAt,
+      approvedUntil: plusHours(approvedAt, APPROVAL_TTL_HOURS),
+      intent,
+      completed: false,
+      lastPosition: 0,
+      lastSeenAt: approvedAt,
+    };
+    await approvalsItem.setValue({ ...all, [videoId]: approval });
+    return approval;
   });
 }
 
+/** Update playback position / last-seen for an existing approval (no-op if absent). */
+export function touchApproval(videoId: string, position: number): Promise<void> {
+  return updateApproval(videoId, (existing) => ({ ...existing, lastPosition: position, lastSeenAt: nowInstant() }));
+}
+
 /** Mark an approved video as completed (no-op if absent). */
-export async function markCompleted(videoId: string): Promise<void> {
-  const all = await approvalsItem.getValue();
-  const existing = all[videoId];
-  if (!existing) return;
-  await approvalsItem.setValue({ ...all, [videoId]: { ...existing, completed: true } });
+export function markCompleted(videoId: string): Promise<void> {
+  return updateApproval(videoId, (existing) => ({ ...existing, completed: true }));
+}
+
+function updateApproval(videoId: string, change: (existing: Approval) => Approval): Promise<void> {
+  return serialized(async () => {
+    const all = await approvalsItem.getValue();
+    const existing = all[videoId];
+    if (!existing) return;
+    await approvalsItem.setValue({ ...all, [videoId]: change(existing) });
+  });
 }
 
 /** Drop expired approvals and persist if anything changed. Returns the live map. */

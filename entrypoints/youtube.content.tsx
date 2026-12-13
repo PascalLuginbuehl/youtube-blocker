@@ -6,17 +6,8 @@ import { SaveToQueueButton } from '@/components/SaveToQueueButton';
 import { ShortsBlockedOverlay } from '@/components/ShortsBlockedOverlay';
 import { SubscriptionsLink } from '@/components/SubscriptionsLink';
 import { PlaybackSpeedPicker } from '@/components/PlaybackSpeedPicker';
-import {
-  addUsageSeconds,
-  getRemainingSeconds,
-  getApproval,
-  approveVideo,
-  touchApproval,
-  markCompleted,
-  addToQueue,
-  playbackRateItem,
-  type AddToQueueResult,
-} from '@/lib/storage';
+import { playbackRateItem, type AddToQueueResult } from '@/lib/storage';
+import { requestStorage } from '@/lib/storageRequests';
 import { parseVideoId, isWatchPage, isQueueOpen, thumbnailFor, type VideoMeta } from '@/lib/youtube';
 import { nowInstant } from '@/lib/time';
 import { installDistractionStyles, isHomePage, isShortsPage } from '@/lib/distractions';
@@ -215,7 +206,7 @@ export default defineContentScript({
           void playbackRateItem.setValue(rate);
           applyPreferredRate();
         },
-        onSave: () => addToQueue({ ...scrapeMeta(videoId), savedAt: nowInstant() }),
+        onSave: () => requestStorage('addToQueue', { ...scrapeMeta(videoId), savedAt: nowInstant() }),
       });
     }
 
@@ -225,7 +216,7 @@ export default defineContentScript({
       if (!videoId || resolvedFor !== videoId) return;
       if (endShownFor === videoId) return;
       endShownFor = videoId;
-      void markCompleted(videoId);
+      void requestStorage('markCompleted', videoId);
       disableAutoplay();
       setUi({
         kind: 'end',
@@ -262,7 +253,7 @@ export default defineContentScript({
       gatedFor = videoId;
       gateActive = true;
       pauseAllVideos();
-      const remainingSeconds = await getRemainingSeconds();
+      const remainingSeconds = await requestStorage('getRemainingSeconds');
       // The user may have navigated away while we awaited — don't gate the wrong page.
       if (parseVideoId(location.href) !== videoId) return;
 
@@ -273,7 +264,7 @@ export default defineContentScript({
         cooldownSeconds: fromQueue ? QUEUE_COOLDOWN : STANDARD_COOLDOWN,
         budgetExhausted: remainingSeconds <= 0,
         onStart: async (intent) => {
-          await approveVideo(videoId, intent);
+          await requestStorage('approveVideo', videoId, intent);
           gateActive = false;
           gatedFor = null;
           resolvedFor = videoId;
@@ -281,7 +272,7 @@ export default defineContentScript({
           void getVideo()?.play();
         },
         onSaveToQueue: async () => {
-          const result = await addToQueue({ ...scrapeMeta(videoId), savedAt: nowInstant() });
+          const result = await requestStorage('addToQueue', { ...scrapeMeta(videoId), savedAt: nowInstant() });
           if (result === 'full') {
             patchGate(videoId, { notice: QUEUE_FULL_NOTICE });
             return;
@@ -328,7 +319,7 @@ export default defineContentScript({
         return;
       }
 
-      const approval = await getApproval(videoId);
+      const approval = await requestStorage('getApproval', videoId);
       // The user may have navigated again while we awaited — a newer route() owns the UI.
       if (parseVideoId(location.href) !== videoId) return;
       if (approval) {
@@ -390,7 +381,7 @@ export default defineContentScript({
       if (pending === 0) return;
       const delta = pending;
       pending = 0; // Zero before the async write so a concurrent flush can't double-count.
-      void addUsageSeconds(delta);
+      void requestStorage('addUsageSeconds', delta);
     };
 
     ctx.setInterval(() => {
@@ -407,7 +398,7 @@ export default defineContentScript({
       pending += 1;
       if (pending >= FLUSH_EVERY_SECONDS) {
         // Piggyback the approval's position update on the flush cadence.
-        void touchApproval(resolvedFor, Math.round(v.currentTime));
+        void requestStorage('touchApproval', resolvedFor, Math.round(v.currentTime));
         flushPending();
       }
     }, 1000);
