@@ -112,8 +112,8 @@ export default defineContentScript({
   async main(ctx) {
     installDistractionStyles();
 
-    const getVideo = () => document.querySelector<HTMLVideoElement>('video');
-    const getPlayer = () => document.querySelector('#movie_player, .html5-video-player');
+    const getPlayer = () => document.querySelector('#movie_player');
+    const getVideo = () => getPlayer()?.querySelector('video') ?? null;
 
     /** True while a YouTube ad is on the player. */
     const inAd = () => {
@@ -131,6 +131,8 @@ export default defineContentScript({
     let gatedFor: string | null = null;
     /** Have we already shown the end panel for the current play-through? */
     let endShownFor: string | null = null;
+    /** Off the watch page, while YouTube's miniplayer may still hold the gated or approved video. */
+    let awayFromWatchPage = false;
 
     // ── Shadow-root React app (mounted once; content swaps via setUi) ──────────
     const ui = await createShadowRootUi<ReactDOM.Root>(ctx, {
@@ -212,12 +214,13 @@ export default defineContentScript({
 
     // ── Approved path: video finished ──────────────────────────────────────────
     function onEnded() {
-      const videoId = parseVideoId(location.href);
-      if (!videoId || resolvedFor !== videoId) return;
-      if (endShownFor === videoId) return;
+      const videoId = resolvedFor;
+      if (!videoId || endShownFor === videoId) return;
+      if (!awayFromWatchPage && parseVideoId(location.href) !== videoId) return;
       endShownFor = videoId;
       void requestStorage('markCompleted', videoId);
       disableAutoplay();
+      if (awayFromWatchPage) return;
       setUi({
         kind: 'end',
         onReplay: () => {
@@ -294,6 +297,14 @@ export default defineContentScript({
       setUi({ kind: 'shorts', onGoBack: goBackOrHome, onOpenQueue: openQueue, onLeave: leaveYouTube });
     }
 
+    /** The gated or approved video stays bound to the player, since the miniplayer can keep playing it. */
+    function showNonWatchPage(href: string) {
+      awayFromWatchPage = true;
+      if (gatedFor === null) gateActive = false;
+      const idleUi = isHomePage(href) ? 'home' : 'none';
+      if (uiState.kind !== idleUi) setUi({ kind: idleUi });
+    }
+
     // ── Route on load + every SPA navigation ────────────────────────────────────
     async function route() {
       const href = location.href;
@@ -304,18 +315,19 @@ export default defineContentScript({
 
       const videoId = isWatchPage(href) ? parseVideoId(href) : null;
       if (!videoId) {
-        gateActive = false;
-        resolvedFor = null;
-        gatedFor = null;
-        endShownFor = null;
-        const idleUi = isHomePage(href) ? 'home' : 'none';
-        if (uiState.kind !== idleUi) setUi({ kind: idleUi });
+        showNonWatchPage(href);
         return;
       }
 
-      if (resolvedFor === videoId) return;
+      const backFromMiniplayer = awayFromWatchPage;
+      awayFromWatchPage = false;
+      if (resolvedFor === videoId) {
+        if (backFromMiniplayer) showWatchUi(videoId);
+        return;
+      }
       if (gatedFor === videoId && gateActive) {
-        refreshGateMeta(videoId);
+        if (backFromMiniplayer) await showGate(videoId, false);
+        else refreshGateMeta(videoId);
         return;
       }
 
@@ -337,7 +349,7 @@ export default defineContentScript({
       const fromQueue = isQueueOpen(href);
       if (fromQueue) {
         // Consume the marker so a later refresh doesn't keep the 3s shortcut.
-        history.replaceState(null, '', href.replace(/#.*$/, ''));
+        history.replaceState(history.state, '', href.replace(/#.*$/, ''));
       }
       await showGate(videoId, fromQueue);
     }
@@ -354,7 +366,7 @@ export default defineContentScript({
 
     // Attach end-of-video handling once (the <video> element persists across navigations).
     document.addEventListener('ended', (e) => {
-      if (e.target instanceof HTMLVideoElement) onEnded();
+      if (e.target === getVideo() && !inAd()) onEnded();
     }, true);
 
     // While the gate is up, kill playback instantly (keyboard shortcuts like
@@ -365,7 +377,7 @@ export default defineContentScript({
 
     // A newly loaded source starts at the element's default rate, so re-apply the stored one.
     document.addEventListener('loadedmetadata', (e) => {
-      if (e.target instanceof HTMLVideoElement && resolvedFor !== null) e.target.playbackRate = preferredRate;
+      if (e.target === getVideo() && resolvedFor !== null) applyPreferredRate();
     }, true);
 
     // Mirrors speed changes from YouTube's own menu and shortcuts into the picker.

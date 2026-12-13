@@ -464,3 +464,25 @@ test('going back from a gated video to an approved one removes the gate and play
   await expect(page.getByRole('button', { name: /save to purposetube queue/i })).toBeVisible();
   await expect.poll(() => isPaused(page), { timeout: 5_000 }).toBe(false);
 });
+
+test('an unapproved video left playing in the miniplayer stays paused and is gated again on return', async ({
+  context,
+  background,
+}) => {
+  await mockYouTube(context);
+  await seedStorage(background);
+
+  const page = await context.newPage();
+  await page.goto(WATCH_URL);
+  await expect(page.getByText(GATE_TEXT)).toBeVisible({ timeout: 10_000 });
+
+  await spaNavigate(page, '/');
+  await expect(page.getByText(GATE_TEXT)).toHaveCount(0, { timeout: 5_000 });
+  await expect(page.getByRole('link', { name: /go to subscriptions/i })).toBeVisible();
+
+  await page.evaluate(() => void document.querySelector('video')!.play());
+  await expect.poll(() => isPaused(page), { timeout: 5_000 }).toBe(true);
+
+  await spaNavigate(page, `/watch?v=${VIDEO_ID}`);
+  await expect(page.getByText(GATE_TEXT)).toBeVisible({ timeout: 5_000 });
+});
