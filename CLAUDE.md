@@ -79,7 +79,7 @@ Entrypoints live in `entrypoints/`:
   navigates the sender tab to `popup.html`, `leave-youtube` closes the tab (or
   blanks it when it's the window's last tab).
 - **`popup/`** — toolbar UI: minutes remaining, the private queue (Watch /
-  Remove per item, Clear-queue with confirm), reset-usage (dev).
+  Remove per item, Clear-queue with confirm).
 - **`options/`** — info page (the fixed daily limit + today's usage).
 
 Shared code in `lib/`:

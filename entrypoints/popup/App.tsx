@@ -10,7 +10,7 @@ import {
   DAILY_LIMIT_MINUTES,
   type QueueEntry,
 } from '@/lib/storage';
-import { todayKey, formatDuration } from '@/lib/time';
+import { formatDuration } from '@/lib/time';
 import { QUEUE_OPEN_HASH } from '@/lib/youtube';
 
 function App() {
@@ -35,8 +35,6 @@ function App() {
     if (openedAsTab?.id !== undefined) await browser.tabs.update(openedAsTab.id, { url });
     else await browser.tabs.create({ url });
   };
-
-  const resetUsage = () => void usageItem.setValue({ date: todayKey(), seconds: 0 });
 
   return (
     <div className="mx-auto w-80 max-w-full space-y-4 p-4">
@@ -117,10 +115,6 @@ function App() {
           </ul>
         )}
       </section>
-
-      <button onClick={resetUsage} className="text-xs text-muted-foreground underline">
-        Reset today's usage (dev)
-      </button>
     </div>
   );
 }
