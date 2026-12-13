@@ -4,6 +4,7 @@ import { IntentOverlay } from '@/components/IntentOverlay';
 import { EndPanel } from '@/components/EndPanel';
 import { SaveToQueueButton } from '@/components/SaveToQueueButton';
 import { ShortsBlockedOverlay } from '@/components/ShortsBlockedOverlay';
+import { SubscriptionsLink } from '@/components/SubscriptionsLink';
 import {
   addUsageSeconds,
   getRemainingSeconds,
@@ -16,7 +17,7 @@ import {
 } from '@/lib/storage';
 import { parseVideoId, isWatchPage, isQueueOpen, thumbnailFor, type VideoMeta } from '@/lib/youtube';
 import { nowInstant } from '@/lib/time';
-import { installDistractionStyles, isShortsPage } from '@/lib/distractions';
+import { installDistractionStyles, isHomePage, isShortsPage } from '@/lib/distractions';
 import { sendRuntimeMessage } from '@/lib/messages';
 import '@/assets/tailwind.css';
 
@@ -39,6 +40,7 @@ type GateUi = {
 /** What the shadow-root React app is currently showing. */
 type UiState =
   | { kind: 'none' }
+  | { kind: 'home' }
   | { kind: 'watch'; onSave: () => Promise<AddToQueueResult> }
   | GateUi
   | { kind: 'shorts'; onGoBack: () => void; onOpenQueue: () => void; onLeave: () => void }
@@ -62,6 +64,9 @@ function GateApp() {
     };
   }, []);
 
+  if (s.kind === 'home') {
+    return <SubscriptionsLink />;
+  }
   if (s.kind === 'watch') {
     return <SaveToQueueButton onSave={s.onSave} />;
   }
@@ -283,7 +288,8 @@ export default defineContentScript({
         resolvedFor = null;
         gatedFor = null;
         endShownFor = null;
-        if (uiState.kind !== 'none') setUi({ kind: 'none' });
+        const idleUi = isHomePage(href) ? 'home' : 'none';
+        if (uiState.kind !== idleUi) setUi({ kind: idleUi });
         return;
       }
 

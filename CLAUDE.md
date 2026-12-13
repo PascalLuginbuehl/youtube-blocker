@@ -57,7 +57,8 @@ Entrypoints live in `entrypoints/`:
 - **`youtube.content.tsx`** — runs on `*.youtube.com`. At start it installs the
   distraction stylesheet (`lib/distractions.ts`), so Shorts UI, the Home feed,
   watch-page recommendations and end-screen walls never render. On load + every
-  SPA navigation it routes: a `/shorts/*` page pauses every `<video>` and mounts
+  SPA navigation it routes: the Home page gets a centered **`SubscriptionsLink`**
+  to `/feed/subscriptions`; a `/shorts/*` page pauses every `<video>` and mounts
   the full-screen **`ShortsBlockedOverlay`** (no way to play; never counts
   budget); a watch page resolves the current video: a **valid approval** (within 24h) →
   show only the floating **`SaveToQueueButton`** ("Save to PurposeTube Queue",

@@ -354,6 +354,23 @@ test('Shorts shelves, the Home feed and watch recommendations are hidden; the pl
   await expect(page.locator('#secondary ytd-playlist-panel-renderer')).toBeVisible();
 });
 
+test('the Home page offers a link to Subscriptions in place of the hidden feed', async ({
+  context,
+  background,
+}) => {
+  await mockYouTube(context);
+  await seedStorage(background);
+
+  const page = await context.newPage();
+  await page.goto('https://www.youtube.com/');
+
+  const link = page.getByRole('link', { name: /go to subscriptions/i });
+  await expect(link).toBeVisible({ timeout: 10_000 });
+  await link.click();
+  await expect(page).toHaveURL('https://www.youtube.com/feed/subscriptions');
+  await expect(page.getByRole('link', { name: /go to subscriptions/i })).toHaveCount(0, { timeout: 5_000 });
+});
+
 test('going back from a gated video to an approved one removes the gate and plays', async ({
   context,
   background,
