@@ -1,5 +1,6 @@
 import { defineConfig } from 'wxt';
 import tailwindcss from '@tailwindcss/vite';
+import { remToPxPlugin } from './lib/remToPx';
 
 // See https://wxt.dev/api/config.html
 export default defineConfig({
@@ -21,4 +22,15 @@ export default defineConfig({
   vite: () => ({
     plugins: [tailwindcss()],
   }),
+  hooks: {
+    'vite:build:extendConfig'(entrypoints, viteConfig) {
+      if (!entrypoints.some((e) => e.type === 'content-script' || e.type === 'content-script-style')) return;
+      viteConfig.css ??= {};
+      const existingPostcss = typeof viteConfig.css.postcss === 'object' ? viteConfig.css.postcss : {};
+      viteConfig.css.postcss = {
+        ...existingPostcss,
+        plugins: [...(existingPostcss.plugins ?? []), remToPxPlugin()],
+      };
+    },
+  },
 });

@@ -56,7 +56,7 @@ export const FAKE_DURATION = '12:04';
  * driven by a canvas captureStream so it genuinely plays without any media file.
  */
 const FAKE_YOUTUBE_HTML = `<!doctype html>
-<html><head><meta charset="utf-8"><title>${FAKE_TITLE} - YouTube</title></head>
+<html><head><meta charset="utf-8"><title>${FAKE_TITLE} - YouTube</title><style>html{font-size:10px}</style></head>
 <body style="margin:0;background:#111;color:#eee">
   <ytd-browse page-subtype="home">
     <ytd-rich-grid-renderer>Recommended for you</ytd-rich-grid-renderer>
@@ -83,6 +83,16 @@ const FAKE_YOUTUBE_HTML = `<!doctype html>
     setInterval(() => { ctx.fillStyle = 'hsl(' + ((i++ * 7) % 360) + ',70%,50%)'; ctx.fillRect(0, 0, 320, 180); }, 100);
     v.srcObject = c.captureStream(30);
     v.play().catch(() => {});
+    window.__ytShortcuts = [];
+    const onYtKey = (e) => {
+      const t = e.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      window.__ytShortcuts.push(e.type + ':' + e.key);
+      if (e.type === 'keydown' && (e.key === 'k' || e.key === ' ')) v.play().catch(() => {});
+    };
+    document.addEventListener('keydown', onYtKey);
+    document.addEventListener('keyup', onYtKey);
+    document.addEventListener('keypress', onYtKey);
   </script>
 </body></html>`;
 

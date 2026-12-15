@@ -486,3 +486,94 @@ test('an unapproved video left playing in the miniplayer stays paused and is gat
   await spaNavigate(page, `/watch?v=${VIDEO_ID}`);
   await expect(page.getByText(GATE_TEXT)).toBeVisible({ timeout: 5_000 });
 });
+
+const ytShortcuts = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __ytShortcuts: string[] }).__ytShortcuts);
+
+test('overlay and watch-page controls keep 16px-scale sizing despite YouTube 10px html font-size', async ({
+  context,
+  background,
+}) => {
+  await mockYouTube(context);
+  await seedStorage(background);
+
+  const page = await context.newPage();
+  await page.goto(WATCH_URL);
+  await expect(page.getByText(GATE_TEXT)).toBeVisible({ timeout: 10_000 });
+
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe('10px');
+
+  const textbox = page.getByRole('textbox');
+  await expect(textbox).toHaveCSS('font-size', '14px');
+  await expect(startButton(page)).toHaveCSS('font-size', '14px');
+  expect((await startButton(page).boundingBox())?.height).toBeCloseTo(32, 0);
+
+  const cardWidth = await textbox.evaluate((el) => el.closest('div')?.getBoundingClientRect().width ?? 0);
+  expect(cardWidth).toBeCloseTo(448, 0);
+
+  await seedStorage(background, { approvedIds: [VIDEO_ID] });
+  await page.reload();
+
+  const saveButton = page.getByRole('button', { name: /save to purposetube queue/i });
+  await expect(saveButton).toBeVisible({ timeout: 10_000 });
+  await expect(saveButton).toHaveCSS('font-size', '12.8px');
+  expect((await saveButton.boundingBox())?.height).toBeCloseTo(28, 0);
+
+  const speedButton = page.getByRole('group', { name: /playback speed/i }).getByRole('button', { name: '1×' });
+  await expect(speedButton).toHaveCSS('font-size', '12px');
+  expect((await speedButton.boundingBox())?.height).toBeCloseTo(24, 0);
+});
+
+test('typing a reason in the intent gate does not trigger YouTube keyboard shortcuts', async ({
+  context,
+  background,
+}) => {
+  await mockYouTube(context);
+  await seedStorage(background);
+
+  const page = await context.newPage();
+  await page.goto(WATCH_URL);
+
+  const textbox = page.getByRole('textbox');
+  await expect(textbox).toBeVisible({ timeout: 10_000 });
+  await textbox.click();
+  await textbox.pressSequentially('finish making a talk / jelly');
+
+  await expect(textbox).toHaveValue('finish making a talk / jelly');
+  expect(await ytShortcuts(page)).toEqual([]);
+  await expect.poll(() => isPaused(page)).toBe(true);
+});
+
+test('background YouTube shortcuts are blocked while gated, and work once approved or off the watch page', async ({
+  context,
+  background,
+}) => {
+  await mockYouTube(context);
+  await seedStorage(background, { usageSeconds: 99_999 });
+
+  const page = await context.newPage();
+  await page.goto(WATCH_URL);
+  await expect(page.getByText(BUDGET_TEXT)).toBeVisible({ timeout: 10_000 });
+
+  await page.keyboard.press('k');
+  await page.keyboard.press('f');
+  await page.keyboard.press('Space');
+  await page.keyboard.press('/');
+  expect(await ytShortcuts(page)).toEqual([]);
+  await expect.poll(() => isPaused(page)).toBe(true);
+
+  await spaNavigate(page, '/');
+  await expect(page.getByRole('link', { name: /go to subscriptions/i })).toBeVisible({ timeout: 5_000 });
+  await page.keyboard.press('/');
+  expect(await ytShortcuts(page)).toContain('keydown:/');
+
+  await seedStorage(background, { approvedIds: [VIDEO_ID] });
+  await page.goto(WATCH_URL);
+  const speed = page.getByRole('group', { name: /playback speed/i });
+  await expect(speed).toBeVisible({ timeout: 10_000 });
+  await speed.getByRole('button', { name: '1.5×' }).click();
+
+  await page.keyboard.press('f');
+  await page.keyboard.press('m');
+  expect(await ytShortcuts(page)).toEqual(expect.arrayContaining(['keydown:f', 'keydown:m']));
+});

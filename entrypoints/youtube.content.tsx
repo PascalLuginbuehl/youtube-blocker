@@ -18,6 +18,20 @@ const FLUSH_EVERY_SECONDS = 5;
 const STANDARD_COOLDOWN = 15;
 const QUEUE_COOLDOWN = 3;
 const QUEUE_FULL_NOTICE = 'Queue is full (30). Remove something in the popup first.';
+const KEYBOARD_EVENTS = ['keydown', 'keyup', 'keypress'] as const;
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  );
+}
+
+function isBrowserShortcut(e: KeyboardEvent): boolean {
+  return e.ctrlKey || e.metaKey || e.altKey || e.key === 'Tab' || /^F\d+$/.test(e.key);
+}
 
 type WatchUi = {
   kind: 'watch';
@@ -149,6 +163,29 @@ export default defineContentScript({
       },
     });
     ui.mount();
+
+    const isBlockingOverlayVisible = () => uiState.kind === 'gate' || uiState.kind === 'shorts';
+
+    // Shadow DOM retargets key events to the host element, so YouTube mistakes them for page shortcuts.
+    for (const type of KEYBOARD_EVENTS) {
+      ctx.addEventListener(ui.shadow, type, (e) => {
+        if (isBlockingOverlayVisible() || isEditableTarget(e.target)) {
+          e.stopPropagation();
+        }
+      });
+      ctx.addEventListener(
+        window,
+        type,
+        (e) => {
+          if (!isBlockingOverlayVisible()) return;
+          if (e.composedPath().includes(ui.shadowHost)) return;
+          if (isBrowserShortcut(e)) return;
+          e.stopPropagation();
+          e.preventDefault();
+        },
+        { capture: true },
+      );
+    }
 
     // ── Metadata scraping (best-effort; thumbnail is always derivable) ─────────
     function scrapeMeta(videoId: string): VideoMeta {
